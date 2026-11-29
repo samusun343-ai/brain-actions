@@ -1,0 +1,873 @@
+name: wince-difftest
+
+# Difftest binary build for the WinCE LLVM line (phase 10b), hosted in
+# brain-actions for the same reason as wince-phase2-verify: the fork's
+# own Actions are disabled (dispatch 422).  Checks out the fork at the
+# pinned wince/23.1.6 HEAD, builds the toolchain and the compiler-rt
+# builtins, then builds the phase-10 difftest kit (24 of 28 binaries;
+# dt_mem needs the real SDK package's coredll.lib and link-fails
+# against the in-workflow sysroot by design).  The binaries are
+# uploaded as an artifact for the coordinator to recover; the guest
+# comparison itself is run by the SDK line.  The kit sources embedded
+# below were authored by the WinCE LLVM line; the sysroot def carries
+# only the measured ordinals already used by make_fakesysroot.sh.
+# The real SDK package is never transferred to the runner.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  difftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          repository: samusun343-ai/llvm-project
+          ref: 354d194219401a4fc00b360a248f709e0b2a2d1e
+
+      - name: Environment
+        run: |
+          nproc; free -h; df -h "$PWD"
+          cmake --version | head -1
+          ninja --version
+          gcc --version | head -1
+          python3 --version
+          sudo apt-get update -qq && sudo apt-get install -y -qq ccache
+          ccache --version | head -1
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: wince-phase2-ccache-${{ github.ref_name }}
+          restore-keys: |
+            wince-phase2-ccache-
+
+      - name: Configure
+        run: |
+          set -o pipefail
+          cmake -S llvm -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_ENABLE_PROJECTS="clang;lld" \
+            -DLLVM_TARGETS_TO_BUILD=ARM \
+            -DLLVM_ENABLE_ASSERTIONS=OFF \
+            -DLLVM_PARALLEL_LINK_JOBS=2 \
+            -DLLVM_CCACHE_BUILD=ON \
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+            2>&1 | tee configure.log
+
+      - name: Build clang, lld and test tools
+        run: |
+          set -o pipefail
+          ninja -C build clang lld llvm-readobj llvm-config FileCheck not count TargetParserTests \
+            llc llvm-as llvm-dis llvm-mc llvm-nm llvm-objdump llvm-pdbutil \
+            llvm-profdata llvm-symbolizer llvm-dwarfdump obj2yaml yaml2obj opt llvm-lib \
+            llvm-ar llvm-ranlib llvm-cvtres llvm-mt llvm-rc split-file llvm-dlltool 2>&1 | tee build.log | tail -3
+          ccache --show-stats || true
+
+      - name: Configure compiler-rt builtins for WinCE (D7)
+        run: |
+          if ! cmake -S compiler-rt/lib/builtins -B build-rt -G Ninja \
+              -C compiler-rt/cmake/caches/WinCE.cmake \
+              -DCMAKE_C_COMPILER="$PWD/build/bin/clang" \
+              -DCMAKE_CXX_COMPILER="$PWD/build/bin/clang++" \
+              -DCMAKE_ASM_COMPILER="$PWD/build/bin/clang" \
+              -DLLVM_CMAKE_DIR="$PWD/build/lib/cmake/llvm" \
+              > builtins-configure.log 2>&1; then
+            echo "::error::builtins configure failed"
+            tail -40 builtins-configure.log
+            exit 1
+          fi
+
+      - name: Build compiler-rt builtins for WinCE (D7)
+        run: |
+          if ! cmake --build build-rt --target builtins \
+              > builtins-build.log 2>&1; then
+            echo "::error::builtins build failed"
+            tail -60 builtins-build.log
+            exit 1
+          fi
+          find build-rt -name 'libclang_rt.builtins-armv4t.a'
+
+      - name: Write difftest kit sources
+        if: always()
+        run: |
+          mkdir -p kit/src
+          cat > kit/src/dt_calls.c <<'KIT0EOF'
+          /* dt_calls.c — call-clobber discipline: many live values across
+           * calls, 8 integer args (stack-passed past r0-r3), long long
+           * returned across calls, nested calls.
+           * Expected line: DT_CALLS a8=... live=... ll=... nest=... OK
+           */
+          #include "dt_wce.h"
+
+          static int add8(int a, int b, int c, int d, int e, int f, int g, int h) {
+            return a + b + c + d + e + f + g + h;
+          }
+
+          static long long llid(long long x) { return x * 3 + 1; }
+
+          static int nest(int x) { return add8(x, 1, 2, 3, 4, 5, 6, 7) + x; }
+
+          int ce_entry(void) {
+            char buf[192];
+            char *p = buf;
+            int a8 = add8(1, 2, 3, 4, 5, 6, 7, 8); /* 36 */
+            /* 6 live values across a call: v1..v6 must survive add8. */
+            int v1 = 11, v2 = 22, v3 = 33, v4 = 44, v5 = 55, v6 = 66;
+            int t = add8(v1, v2, v3, v4, v5, v6, 1, 2); /* 234 */
+            int live = v1 + v2 + v3 + v4 + v5 + v6 + t; /* 231 + 234 = 465 */
+            long long ll = llid(123456789LL);           /* 370370368 */
+            int ne = nest(10);                          /* add8(10..7)=38 + 10 = 48 */
+
+            p = dt_puts(p, "DT_CALLS a8=");
+            p = dt_i64(p, a8);
+            p = dt_puts(p, " live=");
+            p = dt_i64(p, live);
+            p = dt_puts(p, " ll=");
+            p = dt_i64(p, ll);
+            p = dt_puts(p, " nest=");
+            p = dt_i64(p, ne);
+            p = dt_puts(p, " OK\n");
+            *p = 0;
+            dt_write_result(L"dt_calls.txt", buf);
+            return 0;
+          }
+          KIT0EOF
+          cat > kit/src/dt_fp.c <<'KIT1EOF'
+          /* dt_fp.c — soft-float arithmetic (__aeabi_dadd/dsub/dmul/ddiv,
+           * __aeabi_fadd/fdiv, comparisons, int<->double/float conversions).
+           * Values are printed scaled by 1000 to avoid any printf dependency.
+           * Expected line: DT_FP d=... f=... c=... i=... l=... OK
+           */
+          #include "dt_wce.h"
+
+          int ce_entry(void) {
+            char buf[192];
+            char *p = buf;
+            double d = (1.5 + 2.25) * 3.0 - 10.0 / 4.0; /* 11.25 - 2.5 = 8.75 */
+            double e = d / 2.0;                          /* 4.375 */
+            float f = (float)3.5f * 2.0f + 1.25f;        /* 8.25 */
+            float g = f / 4.0f;                          /* 2.0625 */
+            int c = (d > e) + (d == 8.75) * 2 + (f < 9.0f) * 4 + (e >= 4.375) * 8;
+            int i = (int)3.99 + (int)(-2.5);             /* 3 + (-2) = 1 */
+            long long l = (long long)(1e6 + 0.5);        /* 1000000 */
+            double r = (double)7 / 2;                    /* 3.5 */
+            int d1000 = (int)(d * 1000.0);               /* 8750 */
+            int f1000 = (int)((double)f * 1000.0);       /* 8250 */
+            int g1000 = (int)((double)g * 1000.0);       /* 2062 (trunc) */
+            int r1000 = (int)(r * 1000.0);               /* 3500 */
+
+            p = dt_puts(p, "DT_FP d=");
+            p = dt_i64(p, d1000);
+            p = dt_puts(p, " f=");
+            p = dt_i64(p, f1000);
+            p = dt_puts(p, " g=");
+            p = dt_i64(p, g1000);
+            p = dt_puts(p, " c=");
+            p = dt_i64(p, c);
+            p = dt_puts(p, " i=");
+            p = dt_i64(p, i);
+            p = dt_puts(p, " l=");
+            p = dt_i64(p, l);
+            p = dt_puts(p, " r=");
+            p = dt_i64(p, r1000);
+            p = dt_puts(p, " OK\n");
+            *p = 0;
+            dt_write_result(L"dt_fp.txt", buf);
+            return 0;
+          }
+          KIT1EOF
+          cat > kit/src/dt_i64.c <<'KIT2EOF'
+          /* dt_i64.c — 64-bit division/remainder (signed + unsigned, the
+           * __aeabi_idivmod / __aeabi_ldivmod / __aeabi_uidivmod libcall path),
+           * 64-bit shifts, 64-bit multiply (low/high word).
+           * Expected line: DT_I64 sdiv=... smod=... udiv=... umod=... shl=...
+           *   shr=... sar=... mulhi=... mullo=... OK
+           * (values printed in hex except the small signed pair)
+           */
+          #include "dt_wce.h"
+
+          int ce_entry(void) {
+            char buf[256];
+            char *p = buf;
+            long long a = -1234567890123LL;
+            long long sdiv = a / 97;                    /* -12727504021 */
+            long long smod = a % 97;                    /* -... (C99: sign of dividend) */
+            unsigned long long u = 0xFFFFFFFFFFFFFFFFull;
+            unsigned long long udiv = u / 12345ull;     /* 0x54f077c718e7c */
+            unsigned long long umod = u % 12345ull;     /* 1635 */
+            unsigned long long shl = 0x123456789abcdef0ull << 13; /* low 32 = 0x9bde0000 */
+            unsigned long long shr = 0x123456789abcdef0ull >> 40; /* 0x123456 */
+            long long sar = -8LL >> 2;                  /* -2 (arithmetic) */
+            unsigned long long m = 0x12345678ull * 0x9ABCDEF0ull;
+            unsigned long mulhi = (unsigned long)(m >> 32);      /* 0x0b00ea4e */
+            unsigned long mullo = (unsigned long)(m & 0xffffffffu);
+
+            p = dt_puts(p, "DT_I64 sdiv=");
+            p = dt_i64(p, sdiv);
+            p = dt_puts(p, " smod=");
+            p = dt_i64(p, smod);
+            p = dt_puts(p, " udiv=0x");
+            p = dt_u64(p, udiv, 16, 0);
+            p = dt_puts(p, " umod=");
+            p = dt_i64(p, (long long)umod);
+            p = dt_puts(p, " shl=0x");
+            p = dt_u64(p, shl & 0xffffffffu, 16, 0);
+            p = dt_puts(p, " shr=0x");
+            p = dt_u64(p, shr, 16, 0);
+            p = dt_puts(p, " sar=");
+            p = dt_i64(p, sar);
+            p = dt_puts(p, " mulhi=0x");
+            p = dt_u64(p, mulhi, 16, 0);
+            p = dt_puts(p, " mullo=0x");
+            p = dt_u64(p, mullo, 16, 0);
+            p = dt_puts(p, " OK\n");
+            *p = 0;
+            dt_write_result(L"dt_i64.txt", buf);
+            return 0;
+          }
+          KIT2EOF
+          cat > kit/src/dt_mem.c <<'KIT3EOF'
+          /* dt_mem.c — memory helpers: explicit memcpy/memset/memcmp (coredll
+           * imports) and compiler-generated struct copies (__aeabi_memcpy
+           * from the builtins archive when AEABI45MemCalls selects it).
+           * Expected line: DT_MEM cp=... set=... cmp=... st=... OK
+           */
+          #include "dt_wce.h"
+
+          struct Big {
+            unsigned int w[16];
+          };
+
+          static unsigned int checksum(const unsigned char *b, int n) {
+            unsigned int s = 0;
+            int i;
+            for (i = 0; i < n; i++) s = s * 31u + b[i];
+            return s;
+          }
+
+          int ce_entry(void) {
+            char buf[192];
+            char *p = buf;
+            unsigned char src[64], dst[64];
+            unsigned char set[32];
+            struct Big a, b;
+            int i;
+            unsigned int cp, st, se;
+            int cmp;
+
+            for (i = 0; i < 64; i++) src[i] = (unsigned char)(i * 7 + 3);
+            memcpy(dst, src, 64);
+            cp = checksum(dst, 64);
+            memset(set, 0x5A, 32);
+            se = checksum(set, 32);
+            cmp = memcmp(dst, src, 64); /* 0 */
+            for (i = 0; i < 16; i++) a.w[i] = 0x1000u + (unsigned)i;
+            b = a; /* compiler-generated copy */
+            st = checksum((const unsigned char *)b.w, 64);
+
+            p = dt_puts(p, "DT_MEM cp=0x");
+            p = dt_u64(p, cp, 16, 0);
+            p = dt_puts(p, " set=0x");
+            p = dt_u64(p, se, 16, 0);
+            p = dt_puts(p, " cmp=");
+            p = dt_i64(p, cmp);
+            p = dt_puts(p, " st=0x");
+            p = dt_u64(p, st, 16, 0);
+            p = dt_puts(p, " OK\n");
+            *p = 0;
+            dt_write_result(L"dt_mem.txt", buf);
+            return 0;
+          }
+          KIT3EOF
+          cat > kit/src/dt_sample.c <<'KIT4EOF'
+          /* dt_sample.c — counterpart of the SDK package's sample A: write a
+           * 33-byte payload, read it back, compare. Emits exactly the sample-A
+           * contract line so the SDK side can compare it directly with the
+           * known-good pelink-built sample.
+           * Expected line (in wce_result.txt):
+           *   WCE_EXEC write=OK read=33 match=YES prefix_idx=0
+           */
+          #include "dt_wce.h"
+
+          int ce_entry(void) {
+            static const char payload[33] = "0123456789ABCDEFGHIJKLMNOPQRSTUV";
+            char back[33];
+            char buf[96];
+            char *p = buf;
+            HANDLE h;
+            DWORD n = 0;
+            int i, match = 1;
+
+            h = CreateFileW(L"\\Storage Card\\dt_scratch.bin", DT_GENERIC_WRITE,
+                            0, 0, DT_CREATE_ALWAYS, DT_FILE_ATTRIBUTE_NORMAL, 0);
+            if (h == DT_INVALID_HANDLE_VALUE) ExitThread(1);
+            if (!WriteFile(h, payload, 33, &n, 0) || n != 33) {
+              CloseHandle(h);
+              ExitThread(1);
+            }
+            CloseHandle(h);
+
+            h = CreateFileW(L"\\Storage Card\\dt_scratch.bin", DT_GENERIC_READ,
+                            0, 0, DT_OPEN_EXISTING, DT_FILE_ATTRIBUTE_NORMAL, 0);
+            if (h == DT_INVALID_HANDLE_VALUE) ExitThread(1);
+            if (!ReadFile(h, back, 33, &n, 0) || n != 33) {
+              CloseHandle(h);
+              ExitThread(1);
+            }
+            CloseHandle(h);
+            for (i = 0; i < 33; i++)
+              if (back[i] != payload[i]) match = 0;
+
+            p = dt_puts(p, "WCE_EXEC write=OK read=33 match=");
+            p = dt_puts(p, match ? "YES" : "NO");
+            p = dt_puts(p, " prefix_idx=0\n");
+            *p = 0;
+            dt_write_result(L"wce_result.txt", buf);
+            return 0;
+          }
+          KIT4EOF
+          cat > kit/src/dt_struct.c <<'KIT5EOF'
+          /* dt_struct.c — structs passed by value and returned by value
+           * (register vs stack passing, HFA-adjacent shapes with doubles).
+           * Expected line: DT_STRUCT s8=... s16=... s24=... OK
+           */
+          #include "dt_wce.h"
+
+          struct S8 {
+            int a, b;
+          };
+          struct S16 {
+            int a;
+            double d;
+            int b;
+          };
+          struct S24 {
+            double x, y, z;
+          };
+
+          static int sum8(struct S8 s) { return s.a + s.b; }
+
+          static int sum16(struct S16 s) {
+            return s.a + (int)s.d + s.b;
+          }
+
+          static double sum24(struct S24 s) { return s.x + s.y + s.z; }
+
+          static struct S8 make8(int a, int b) {
+            struct S8 s;
+            s.a = a;
+            s.b = b;
+            return s;
+          }
+
+          static struct S24 make24(double x, double y, double z) {
+            struct S24 s;
+            s.x = x;
+            s.y = y;
+            s.z = z;
+            return s;
+          }
+
+          int ce_entry(void) {
+            char buf[160];
+            char *p = buf;
+            struct S8 s8 = make8(100, 23);
+            struct S16 s16;
+            struct S24 s24 = make24(1.5, 2.5, 4.0);
+            int a, b, c;
+            s16.a = 7;
+            s16.d = 3.25;
+            s16.b = 10;
+            a = sum8(s8);            /* 123 */
+            b = sum16(s16);          /* 20 */
+            c = (int)(sum24(s24) * 100.0); /* 800 */
+
+            p = dt_puts(p, "DT_STRUCT s8=");
+            p = dt_i64(p, a);
+            p = dt_puts(p, " s16=");
+            p = dt_i64(p, b);
+            p = dt_puts(p, " s24=");
+            p = dt_i64(p, c);
+            p = dt_puts(p, " OK\n");
+            *p = 0;
+            dt_write_result(L"dt_struct.txt", buf);
+            return 0;
+          }
+          KIT5EOF
+          cat > kit/src/dt_varargs.c <<'KIT6EOF'
+          /* dt_varargs.c — variadic calls: mixed int/double/long long args,
+           * more than 4 args (stack-passed), double in varargs.
+           * Expected line: DT_VARARGS sum=... dbl=... ll=... n=... OK
+           */
+          #include "dt_wce.h"
+
+          static int vsum(int n, ...) {
+            __builtin_va_list ap;
+            int s = 0;
+            int i;
+            __builtin_va_start(ap, n);
+            for (i = 0; i < n; i++) s += __builtin_va_arg(ap, int);
+            __builtin_va_end(ap);
+            return s;
+          }
+
+          static double vdbl(double a, double b, int n, ...) {
+            __builtin_va_list ap;
+            double d;
+            __builtin_va_start(ap, n);
+            d = __builtin_va_arg(ap, double);
+            __builtin_va_end(ap);
+            return a + b + d;
+          }
+
+          static long long vll(int n, ...) {
+            __builtin_va_list ap;
+            long long v;
+            __builtin_va_start(ap, n);
+            v = __builtin_va_arg(ap, long long);
+            __builtin_va_end(ap);
+            return v;
+          }
+
+          int ce_entry(void) {
+            char buf[160];
+            char *p = buf;
+            int s = vsum(6, 10, 20, 30, 40, 50, 60); /* 210, stack args past r3 */
+            double d = vdbl(1.5, 2.5, 1, 3.25);      /* 7.25 */
+            long long ll = vll(1, 1234567890123LL);  /* low 16 bits 1227 */
+            int dbl100 = (int)(d * 100.0);           /* 725 */
+            int ll16 = (int)(ll & 0xffff);           /* 1227 */
+
+            p = dt_puts(p, "DT_VARARGS sum=");
+            p = dt_i64(p, s);
+            p = dt_puts(p, " dbl=");
+            p = dt_i64(p, dbl100);
+            p = dt_puts(p, " ll=");
+            p = dt_i64(p, ll16);
+            p = dt_puts(p, " OK\n");
+            *p = 0;
+            dt_write_result(L"dt_varargs.txt", buf);
+            return 0;
+          }
+          KIT6EOF
+          cat > kit/src/dt_wce.h <<'KIT7EOF'
+          /* dt_wce.h — minimal WinCE declarations for the phase-10 difftest kit.
+           *
+           * Authored in this sandbox from the public Win32 API surface (standard
+           * signatures, written from knowledge) and the measured coredll contract
+           * relayed via the coordinator (ExitThread=6, CreateFileW=168,
+           * ReadFile=170, WriteFile=171, CloseHandle=553). No SDK package header
+           * is read or copied here; the ordinals live in the import library
+           * supplied by the sysroot, not in this file.
+           *
+           * Helpers are static so each test program stays a single translation
+           * unit. No libc is used: formatting is hand-rolled (itoa/utoa/hex)
+           * because the test must not depend on any CRT beyond coredll's
+           * file APIs.
+           */
+          #ifndef DT_WCE_H
+          #define DT_WCE_H
+
+          typedef void *HANDLE;
+          typedef unsigned long DWORD;
+          typedef unsigned short WORD;
+          typedef int BOOL;
+          #ifndef __cplusplus
+          /* WinCE wchar_t is UTF-16 (D2: UnsignedShort). Freestanding: define
+           * it here instead of relying on a hosted <stddef.h>. */
+          typedef unsigned short wchar_t;
+          #endif
+          typedef const wchar_t *LPCWSTR;
+          typedef void *LPVOID;
+          typedef const void *LPCVOID;
+          typedef DWORD *LPDWORD;
+          typedef void *LPSECURITY_ATTRIBUTES;
+
+          #define DT_INVALID_HANDLE_VALUE ((HANDLE)(long)-1)
+          #define DT_GENERIC_READ 0x80000000u
+          #define DT_GENERIC_WRITE 0x40000000u
+          #define DT_CREATE_ALWAYS 2u
+          #define DT_OPEN_EXISTING 3u
+          #define DT_FILE_ATTRIBUTE_NORMAL 0x80u
+
+          #ifdef __cplusplus
+          extern "C" {
+          #endif
+
+          __declspec(dllimport) HANDLE __stdcall CreateFileW(LPCWSTR lpFileName,
+              DWORD dwDesiredAccess, DWORD dwShareMode,
+              LPSECURITY_ATTRIBUTES lpSecurityAttributes, DWORD dwCreationDisposition,
+              DWORD dwFlagsAndAttributes, HANDLE hTemplateFile);
+          __declspec(dllimport) BOOL __stdcall WriteFile(HANDLE hFile,
+              LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite,
+              LPDWORD lpNumberOfBytesWritten, LPVOID lpOverlapped);
+          __declspec(dllimport) BOOL __stdcall ReadFile(HANDLE hFile, LPVOID lpBuffer,
+              DWORD nNumberOfBytesToRead, LPDWORD lpNumberOfBytesRead,
+              LPVOID lpOverlapped);
+          __declspec(dllimport) BOOL __stdcall CloseHandle(HANDLE hObject);
+          __declspec(dllimport) void __stdcall ExitThread(DWORD dwExitCode);
+          __declspec(dllimport) void *__stdcall memcpy(void *dest, const void *src,
+              __SIZE_TYPE__ n);
+          __declspec(dllimport) void *__stdcall memset(void *dest, int c,
+              __SIZE_TYPE__ n);
+          __declspec(dllimport) int __stdcall memcmp(const void *a, const void *b,
+              __SIZE_TYPE__ n);
+
+          #ifdef __cplusplus
+          }
+          #endif
+
+          /* ---- tiny formatting helpers (no libc) ---- */
+
+          static int dt_strlen(const char *s) {
+            int n = 0;
+            while (s[n]) n++;
+            return n;
+          }
+
+          static char *dt_u64(char *p, unsigned long long v, int base, int upper) {
+            char tmp[24];
+            int i = 0;
+            const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+            if (v == 0) {
+              *p++ = '0';
+              return p;
+            }
+            while (v) {
+              tmp[i++] = digits[v % (unsigned)base];
+              v /= (unsigned)base;
+            }
+            while (i) *p++ = tmp[--i];
+            return p;
+          }
+
+          static char *dt_i64(char *p, long long v) {
+            if (v < 0) {
+              *p++ = '-';
+              v = -v;
+            }
+            return dt_u64(p, (unsigned long long)v, 10, 0);
+          }
+
+          static char *dt_puts(char *p, const char *s) {
+            while (*s) *p++ = *s++;
+            return p;
+          }
+
+          static char *dt_putc(char *p, char c) {
+            *p++ = c;
+            return p;
+          }
+
+          /* Write the NUL-terminated line (no trailing newline added by caller
+           * discipline: callers end lines with '\n' themselves) to
+           * \Storage Card\<name>. Exits the thread on success; on any failure
+           * writes nothing and exits with code 1. */
+          static void dt_write_result(const wchar_t *name, const char *line) {
+            static wchar_t path[64];
+            int i = 0;
+            const wchar_t *prefix = L"\\Storage Card\\";
+            HANDLE h;
+            DWORD written = 0;
+            while (prefix[i]) {
+              path[i] = prefix[i];
+              i++;
+            }
+            {
+              int j = 0;
+              while (name[j]) path[i++] = name[j++];
+            }
+            path[i] = 0;
+            h = CreateFileW(path, DT_GENERIC_WRITE, 0, 0, DT_CREATE_ALWAYS,
+                            DT_FILE_ATTRIBUTE_NORMAL, 0);
+            if (h == DT_INVALID_HANDLE_VALUE) ExitThread(1);
+            if (!WriteFile(h, line, (DWORD)dt_strlen(line), &written, 0)) {
+              CloseHandle(h);
+              ExitThread(1);
+            }
+            CloseHandle(h);
+            ExitThread(0);
+          }
+
+          #endif /* DT_WCE_H */
+          KIT7EOF
+
+      - name: Write difftest kit scripts
+        if: always()
+        run: |
+          cat > kit/build.sh <<'KITBEOF'
+          #!/bin/bash
+          # build.sh — build the phase-10 difftest binaries with the fork's
+          # clang driver + LLD, at -O0/-O1/-O2/-Os.
+          #
+          # Usage:
+          #   build.sh --sysroot DIR --fork-build DIR [--rtlib FILE] [--out DIR]
+          #
+          #   --sysroot    SDK package root (its include/ + lib/ are consumed
+          #                by the fork driver; supplied by the coordinator)
+          #   --fork-build fork clang/lld build dir (bin/clang, bin/lld-link,
+          #                bin/llvm-readobj, bin/llvm-dlltool)
+          #   --rtlib     libclang_rt.builtins-armv4t.a (compiler-rt builtins).
+          #                Until the driver auto-links builtins (D3 remainder),
+          #                pass it explicitly; without it the libcall tests
+          #                (dt_i64, dt_fp, dt_mem) fail to link and are skipped
+          #                with a clear note instead of a silent pass.
+          #   --out       output dir (default: work/difftest/out)
+          #
+          # Each source is built 4 times (one per opt level). After each link,
+          # check_pe.py verifies the PE header against the measured spec and
+          # the results are appended to results.md next to this script.
+          set -u
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          SYSROOT=""; FORK_BUILD=""; RTLIB=""; OUT="$DIR/out"
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              --sysroot) SYSROOT="$2"; shift 2;;
+              --fork-build) FORK_BUILD="$2"; shift 2;;
+              --rtlib) RTLIB="$2"; shift 2;;
+              --out) OUT="$2"; shift 2;;
+              *) echo "unknown arg: $1" >&2; exit 2;;
+            esac
+          done
+          [ -n "$SYSROOT" ] && [ -n "$FORK_BUILD" ] || {
+            echo "usage: build.sh --sysroot DIR --fork-build DIR [--rtlib FILE] [--out DIR]" >&2
+            exit 2
+          }
+          CLANG="$FORK_BUILD/bin/clang"
+          [ -x "$CLANG" ] || { echo "no fork clang at $CLANG" >&2; exit 2; }
+          [ -d "$SYSROOT/include" ] && [ -d "$SYSROOT/lib" ] || {
+            echo "sysroot $SYSROOT lacks include/ or lib/" >&2; exit 2
+          }
+          mkdir -p "$OUT"
+          : > "$DIR/results.md"
+          {
+            echo "# difftest build results"
+            echo
+            echo "- fork clang: $CLANG"
+            echo "- sysroot: $SYSROOT"
+            echo "- builtins archive: ${RTLIB:-<none>}"
+            echo "- date (UTC): $(date -u +%F_%T)"
+            echo
+            echo "| binary | opt | size | PE check | .pdata |"
+            echo "|---|---|---|---|---|"
+          } >> "$DIR/results.md"
+
+          fail=0
+          for src in "$DIR"/src/dt_*.c; do
+            name="$(basename "$src" .c)"
+            for opt in 0 1 2 s; do
+              exe="$OUT/${name}_O${opt}.exe"
+              echo "== $name -O$opt"
+              if [ -n "$RTLIB" ]; then
+                "$CLANG" --target=armv4t-unknown-wince --sysroot="$SYSROOT" \
+                  -O"$opt" "$src" "$RTLIB" -o "$exe" 2>"$OUT/${name}_O${opt}.log"
+              else
+                "$CLANG" --target=armv4t-unknown-wince --sysroot="$SYSROOT" \
+                  -O"$opt" "$src" -o "$exe" 2>"$OUT/${name}_O${opt}.log"
+              fi
+              if [ $? -ne 0 ]; then
+                echo "LINK FAIL: $name -O$opt (see ${name}_O${opt}.log)"
+                echo "| $name | O$opt | - | LINK FAIL | - |" >> "$DIR/results.md"
+                fail=1
+                continue
+              fi
+              pe="$(python3 "$DIR/check_pe.py" --readobj "$FORK_BUILD/bin/llvm-readobj" "$exe")"
+              echo "$pe"
+              size="$(stat -c %s "$exe")"
+              pdata="$(echo "$pe" | grep -o 'pdata=[0-9]*' || echo pdata=?)"
+              verdict="$(echo "$pe" | grep -q 'FAIL' && echo FAIL || echo PASS)"
+              echo "| ${name}_O${opt}.exe | O$opt | $size | $verdict | ${pdata#pdata=} |" >> "$DIR/results.md"
+              [ "$verdict" = FAIL ] && fail=1
+            done
+          done
+          echo
+          echo "results in $DIR/results.md"
+          exit $fail
+          KITBEOF
+          cat > kit/check_pe.py <<'KITCEOF'
+          #!/usr/bin/env python3
+          """check_pe.py — verify a fork-built WinCE PE against the measured
+          spec table (from the sandbox MEMORY.md; SDK-line measured facts):
+
+            machine 0x01c2, PE32, subsystem 9 (WinCE GUI), OS version 4.0,
+            subsystem version 6.0, image base 0x00010000, section align 0x1000,
+            file align 0x200, header size 0x400, stack 0x10000/0x1000,
+            heap 0x100000/0x1000. Entry RVA is reported (0x1000 expected for
+            the 1-section test exes; multi-section exes vary by layout).
+            The .pdata directory (index 3) size is reported in bytes.
+
+          Pure stdlib PE reader (no llvm-readobj dependency for the checks
+          themselves); --readobj optionally dumps reference headers alongside.
+          Usage: check_pe.py [--readobj PATH] FILE.exe
+          Prints one line: PASS|FAIL <field>=<value> ... pdata=<bytes>
+          Exit code 0 on PASS, 1 on FAIL.
+          """
+          import struct
+          import subprocess
+          import sys
+
+          SPEC = {
+              "machine": 0x01C2,
+              "pe32": 0x10B,
+              "subsystem": 9,
+              "os_major": 4,
+              "os_minor": 0,
+              "subsys_major": 6,
+              "subsys_minor": 0,
+              "image_base": 0x10000,
+              "section_align": 0x1000,
+              "file_align": 0x200,
+              "size_of_headers": 0x400,
+              "stack_reserve": 0x10000,
+              "stack_commit": 0x1000,
+              "heap_reserve": 0x100000,
+              "heap_commit": 0x1000,
+          }
+
+
+          def read_pe(path):
+              with open(path, "rb") as f:
+                  data = f.read()
+              if data[:2] != b"MZ":
+                  return None, "not MZ"
+              (peoff,) = struct.unpack_from("<I", data, 0x3C)
+              if data[peoff:peoff + 4] != b"PE\0\0":
+                  return None, "not PE"
+              coff = peoff + 4
+              (machine, nsec, _, _, _, optsize,
+               chars) = struct.unpack_from("<HHIIIHH", data, coff)
+              opt = coff + 20
+              (magic,) = struct.unpack_from("<H", data, opt)
+              vals = {
+                  "machine": machine,
+                  "pe32": magic,
+                  "characteristics": chars,
+                  "nsec": nsec,
+              }
+              if magic == 0x10B:
+                  # PE32 optional header, fields read by absolute offset.
+                  def u16(off):
+                      return struct.unpack_from("<H", data, opt + off)[0]
+
+                  def u32(off):
+                      return struct.unpack_from("<I", data, opt + off)[0]
+
+                  vals.update({
+                      "subsystem": u16(68),
+                      "os_major": u16(40), "os_minor": u16(42),
+                      "subsys_major": u16(48), "subsys_minor": u16(50),
+                      "image_base": u32(28),
+                      "section_align": u32(32),
+                      "file_align": u32(36),
+                      "size_of_headers": u32(60),
+                      "entry": u32(16),
+                      "stack_reserve": u32(72),
+                      "stack_commit": u32(76),
+                      "heap_reserve": u32(80),
+                      "heap_commit": u32(84),
+                  })
+                  # data directories start at opt+96 (PE32); index 3 = exception
+                  dd = opt + 96
+                  (exc_rva, exc_size) = struct.unpack_from("<II", data, dd + 3 * 8)
+                  vals["pdata_rva"] = exc_rva
+                  vals["pdata"] = exc_size
+              return vals, None
+
+
+          def main():
+              args = sys.argv[1:]
+              readobj = None
+              if args[:1] == ["--readobj"]:
+                  readobj = args[1]
+                  args = args[2:]
+              if len(args) != 1:
+                  print("usage: check_pe.py [--readobj PATH] FILE.exe")
+                  return 2
+              vals, err = read_pe(args[0])
+              if err:
+                  print(f"FAIL {err}")
+                  return 1
+              problems = []
+              for key, want in SPEC.items():
+                  if vals.get(key) != want:
+                      problems.append(f"{key}={vals.get(key):#x} (want {want:#x})")
+              # characteristics: 0x0102 is the proven-acceptable form (Q3 closed);
+              # 0x0103 is the ideal. Anything else fails.
+              if vals["characteristics"] not in (0x0102, 0x0103):
+                  problems.append(f"characteristics={vals['characteristics']:#x}")
+              status = "FAIL " + "; ".join(problems) if problems else "PASS"
+              print(f"{status} machine={vals['machine']:#06x} "
+                    f"chars={vals['characteristics']:#06x} "
+                    f"subsys={vals['subsystem']} entry={vals.get('entry', 0):#x} "
+                    f"pdata={vals.get('pdata', 0)}")
+              if readobj:
+                  subprocess.run([readobj, "--file-headers", args[0]],
+                                 capture_output=True)
+              return 1 if problems else 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          KITCEOF
+          chmod +x kit/build.sh
+
+      - name: Generate sysroot (measured ordinals, as in make_fakesysroot.sh)
+        if: always()
+        run: |
+          mkdir -p gensys/include gensys/lib
+          cat > gensys/coredll.def <<'DEFEOF'
+          LIBRARY coredll.dll
+          EXPORTS
+            ExitThread @6
+            CreateFileW @168
+            ReadFile @170
+            WriteFile @171
+            CloseHandle @553
+            memcpy @1044
+          DEFEOF
+          build/bin/llvm-dlltool -m thumb -d gensys/coredll.def -l gensys/lib/coredll.lib
+          ls -l gensys/lib/
+
+      - name: Build difftest binaries (24 expected PASS, dt_mem LINK FAIL by design)
+        if: always()
+        run: |
+          RTLIB=$(find build-rt -name 'libclang_rt.builtins-armv4t.a' -print -quit)
+          echo "builtins archive: $RTLIB"
+          test -n "$RTLIB"
+          set +e
+          ./kit/build.sh --sysroot "$PWD/gensys" --fork-build "$PWD/build" \
+            --rtlib "$PWD/$RTLIB" --out "$PWD/difftest-out"
+          echo "build.sh exit: $?"
+          set -e
+          cat kit/results.md
+          # dt_mem cannot link against this sysroot by design (memset/memcmp
+          # ordinals are only in the real SDK package); every other entry
+          # must be PASS.
+          bad=$(grep -E '^\| dt_' kit/results.md | grep -v 'dt_mem' | grep -vc 'PASS' || true)
+          echo "non-dt_mem non-PASS rows: $bad"
+          test "$bad" = "0"
+
+
+      - name: Upload difftest binaries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wince-difftest-${{ github.run_id }}
+          path: |
+            difftest-out/
+            kit/results.md
+            configure.log
+            build.log
+            builtins-configure.log
+            builtins-build.log
+          if-no-files-found: warn
