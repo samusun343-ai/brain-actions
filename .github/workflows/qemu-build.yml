@@ -93,11 +93,11 @@ jobs:
           dd if=/dev/zero of=/tmp/probe-sd.img bs=1M count=16 2>/dev/null
           for a in kvm hvf whpx tcg; do
             echo "=== accel $a ===" >> probe.out
+            rc=0
             $TO 15 ./qemu-system-arm -accel "$a" -machine pw-aj2 \
                  -drive if=sd,index=0,file=/tmp/probe-sd.img,format=raw \
                  -display none -serial none -monitor none -audio none \
-                 >>probe.out 2>&1
-            rc=$?
+                 >>probe.out 2>&1 || rc=$?
             if [ $rc -eq 124 ]; then
               echo "accel $a: STARTED (still running at 15s timeout)" >> probe.out
             else
@@ -116,11 +116,11 @@ jobs:
           dd if=/dev/zero of=/tmp/probe-sd.img bs=1M count=16 2>/dev/null
           for a in whpx kvm hvf tcg; do
             echo "=== accel $a ===" >> probe.out
+            rc=0
             timeout 15 ./qemu-system-arm.exe -accel "$a" -machine pw-aj2 \
                  -drive if=sd,index=0,file=/tmp/probe-sd.img,format=raw \
                  -display none -serial none -monitor none -audio none \
-                 >>probe.out 2>&1
-            rc=$?
+                 >>probe.out 2>&1 || rc=$?
             if [ $rc -eq 124 ]; then
               echo "accel $a: STARTED (still running at 15s timeout)" >> probe.out
             else
