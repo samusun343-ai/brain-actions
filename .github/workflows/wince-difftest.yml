@@ -4,8 +4,8 @@ name: wince-difftest
 # brain-actions for the same reason as wince-phase2-verify: the fork's
 # own Actions are disabled (dispatch 422).  Checks out the fork at the
 # pinned wince/23.1.6 HEAD, builds the toolchain and the compiler-rt
-# builtins, then builds the phase-10 difftest kit (24 of 28 binaries;
-# dt_mem needs the real SDK package's coredll.lib and link-fails
+# builtins, then builds the phase-10 difftest kit (all 28 binaries;
+# the generated sysroot carries the measured coredll ordinals, and
 # against the in-workflow sysroot by design).  The binaries are
 # uploaded as an artifact for the coordinator to recover; the guest
 # comparison itself is run by the SDK line.  The kit sources embedded
@@ -833,12 +833,15 @@ jobs:
             ReadFile @170
             WriteFile @171
             CloseHandle @553
+            memcmp @1043
             memcpy @1044
+            memset @1047
+            strlen @1068
           DEFEOF
           build/bin/llvm-dlltool -m thumb -d gensys/coredll.def -l gensys/lib/coredll.lib
           ls -l gensys/lib/
 
-      - name: Build difftest binaries (24 expected PASS, dt_mem LINK FAIL by design)
+      - name: Build difftest binaries (28 expected PASS)
         if: always()
         run: |
           RTLIB=$(find build-rt -name 'libclang_rt.builtins-armv4t.a' -print -quit)
@@ -850,11 +853,11 @@ jobs:
           echo "build.sh exit: $?"
           set -e
           cat kit/results.md
-          # dt_mem cannot link against this sysroot by design (memset/memcmp
-          # ordinals are only in the real SDK package); every other entry
-          # must be PASS.
-          bad=$(grep -E '^\| dt_' kit/results.md | grep -v 'dt_mem' | grep -vc 'PASS' || true)
-          echo "non-dt_mem non-PASS rows: $bad"
+          # The generated sysroot carries the measured coredll ordinals for
+          # every function the kit (or the compiler's idiom recognition) can
+          # reference, so all 28 entries must be PASS.
+          bad=$(grep -E '^\| dt_' kit/results.md | grep -vc 'PASS' || true)
+          echo "non-PASS rows: $bad"
           test "$bad" = "0"
 
 
