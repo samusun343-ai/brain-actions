@@ -57,6 +57,7 @@ jobs:
             mingw-w64-x86_64-python
             mingw-w64-x86_64-zlib
             git
+            diffutils
             make
 
       - name: Configure and build (POSIX)
