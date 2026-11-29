@@ -65,7 +65,7 @@ jobs:
           # workspace root so every step below is identical to the
           # original workflow in the fork.
           repository: samusun343-ai/llvm-project
-          ref: 64c5236b81f186631bcccd56c7c48be2dc28f09c
+          ref: 66371ae4b6dbeaf7a6d6dc8eda4bba7acb80acf5
 
       - name: Environment
         run: |
@@ -138,6 +138,7 @@ jobs:
           if ! build/bin/llvm-lit -v build/test/CodeGen/ARM/wince-sections.ll \
               build/test/CodeGen/ARM/wince-libcalls.ll \
               build/test/CodeGen/ARM/wince-pdata.ll \
+              build/test/CodeGen/ARM/wince-dllimport-call.ll \
               > lit-codegen-wince.log 2>&1; then
             echo "::error::codegen lit: $(sed 's/%/%25/g' lit-codegen-wince.log | tr '\n' ' ' | tail -c 1800)"
             cat lit-codegen-wince.log

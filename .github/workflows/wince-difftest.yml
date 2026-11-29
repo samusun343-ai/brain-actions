@@ -31,7 +31,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: samusun343-ai/llvm-project
-          ref: 64c5236b81f186631bcccd56c7c48be2dc28f09c
+          ref: 66371ae4b6dbeaf7a6d6dc8eda4bba7acb80acf5
 
       - name: Environment
         run: |
