@@ -65,7 +65,7 @@ jobs:
           # workspace root so every step below is identical to the
           # original workflow in the fork.
           repository: samusun343-ai/llvm-project
-          ref: ec125e4681d53d5e82f5837a3dd82d2757761b55
+          ref: bddb9b16c22bdcc4acd1ce66ed292325ec90f776
 
       - name: Environment
         run: |
@@ -78,7 +78,7 @@ jobs:
           ccache --version | head -1
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .ccache
           key: wince-phase2-ccache-${{ github.ref_name }}-${{ github.run_id }}
@@ -106,6 +106,20 @@ jobs:
             llvm-profdata llvm-symbolizer llvm-dwarfdump obj2yaml yaml2obj opt llvm-lib \
             llvm-ar llvm-ranlib llvm-cvtres llvm-mt llvm-rc split-file llvm-dlltool 2>&1 | tee build.log | tail -3
           ccache --show-stats || true
+
+      # Save the cache explicitly and unconditionally.  The combined
+      # actions/cache step never saves on an exact primary-key hit
+      # (the constant key froze the cache at ~150 MB / 17% hits for
+      # months) and its post step is success()-gated, so failed runs
+      # saved nothing either.  A per-run key plus an always() save
+      # step keeps the newest cache available to the next run via
+      # the restore-keys prefix, pass or fail.
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: wince-phase2-ccache-${{ github.ref_name }}-${{ github.run_id }}
 
       - name: Run Triple unit tests
         run: |
