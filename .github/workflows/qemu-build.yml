@@ -1,0 +1,97 @@
+name: qemu-build
+
+# Build the Brain fork of QEMU (samusun343-ai/qemu, branch "brain",
+# machine pw-aj2, arm-softmmu, SDL GUI enabled) on macOS and Windows
+# (plus an Ubuntu reference job).  Artifacts: the qemu-system-arm
+# binary and the configure log for each platform.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-latest, ubuntu-latest]
+    steps:
+      - name: Check out QEMU fork (brain branch)
+        uses: actions/checkout@v4
+        with:
+          repository: samusun343-ai/qemu
+          ref: brain
+          path: qemu
+          submodules: false
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew update
+          brew install meson ninja pkg-config glib pixman sdl2
+
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential ninja-build pkg-config \
+            libglib2.0-dev libpixman-1-dev libsdl2-dev python3 python3-venv \
+            meson
+
+      - name: Set up MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-pkg-config
+            mingw-w64-x86_64-glib2
+            mingw-w64-x86_64-pixman
+            mingw-w64-x86_64-SDL2
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-meson
+            mingw-w64-x86_64-python
+            mingw-w64-x86_64-zlib
+            git
+            make
+
+      - name: Configure and build (POSIX)
+        if: runner.os != 'Windows'
+        working-directory: qemu
+        run: |
+          mkdir build && cd build
+          ../configure --target-list=arm-softmmu --enable-sdl \
+            --disable-werror --disable-docs --disable-guest-agent \
+            --disable-slirp 2>&1 | tee configure.out
+          make -j"$(getconf _NPROCESSORS_ONLN || sysctl -n hw.ncpu)" 2>&1 | tee build.out
+          ls -la qemu-system-arm
+
+      - name: Configure and build (Windows / MSYS2)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        working-directory: qemu
+        run: |
+          mkdir build && cd build
+          ../configure --target-list=arm-softmmu --enable-sdl \
+            --disable-werror --disable-docs --disable-guest-agent \
+            --disable-slirp 2>&1 | tee configure.out
+          make -j"$(nproc)" 2>&1 | tee build.out
+          ls -la qemu-system-arm.exe
+
+      - name: Upload binary and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-${{ matrix.os }}
+          path: |
+            qemu/build/qemu-system-arm
+            qemu/build/qemu-system-arm.exe
+            qemu/build/configure.out
+            qemu/build/build.out
+            qemu/build/config.log
+          if-no-files-found: warn
+          retention-days: 7
