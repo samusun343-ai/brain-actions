@@ -65,7 +65,7 @@ jobs:
           # workspace root so every step below is identical to the
           # original workflow in the fork.
           repository: samusun343-ai/llvm-project
-          ref: 118f9f6e630f8492b3c774ea8c1f46b96a86e439
+          ref: 69c8a71de72ed1b643755acb57c464de56b8fa7f
 
       - name: Environment
         run: |
@@ -81,7 +81,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ccache
-          key: wince-phase2-ccache-${{ github.ref_name }}
+          key: wince-phase2-ccache-${{ github.ref_name }}-${{ github.run_id }}
           restore-keys: |
             wince-phase2-ccache-
 
