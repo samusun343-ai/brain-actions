@@ -65,7 +65,7 @@ jobs:
           # workspace root so every step below is identical to the
           # original workflow in the fork.
           repository: samusun343-ai/llvm-project
-          ref: 57cf2f55be5669e1f703cfc82655f2faa37a75d6
+          ref: 64c5236b81f186631bcccd56c7c48be2dc28f09c
 
       - name: Environment
         run: |
@@ -156,8 +156,16 @@ jobs:
         if: always()
         run: |
           build/bin/llvm-lit -v build/tools/clang/test/Sema/wince-tls.c \
+            build/tools/clang/test/Sema/wince-attribs.c \
             > lit-clang-wince-sema.log 2>&1
           cat lit-clang-wince-sema.log
+
+      - name: Run WinCE clang CodeGen lit test
+        if: always()
+        run: |
+          build/bin/llvm-lit -v build/tools/clang/test/CodeGen/wince-wchar-literal.c \
+            > lit-clang-wince-codegen.log 2>&1
+          cat lit-clang-wince-codegen.log
 
       - name: Run LLD COFF lit suite
         if: always()
