@@ -1,0 +1,743 @@
+name: wince-phase2-verify
+
+# Method-B verification workflow for the WinCE support line on this fork.
+# PORTED COPY (phase 10b): this file is hosted in samusun343-ai/brain-actions
+# because the fork's own Actions are disabled (dispatch 422).  It checks out
+# samusun343-ai/llvm-project @ wince/23.1.6 HEAD cf487241f and is otherwise
+# step-for-step identical to the fork's workflow, pipefail fixes included.
+# Non-interactive: builds a minimal clang/lld (ARM only, Release), runs the
+# TargetParser unit tests and the LLD COFF lit tests (including the
+# subsystem test that covers the "windowsce" subsystem name), and produces
+# a small Windows ARM PE with the freshly built tools so its headers can be
+# compared against the target device's PE specification.  Results are
+# collected through the Actions API / artifacts.  Added by the WinCE LLVM
+# line (phase 2); the workflow file is intentionally path-filtered so it
+# only runs when the CE-relevant sources change.  Phase 3 extended the
+# filter to the ARM MC / Object areas (D4) and added a WinCE PE step that
+# assembles with the wince triple, so the resulting PE carries machine
+# type 0x1C2 and can be compared against the phase-2 (ARMNT) headers.
+# Phase 4 extended the filter to the clang Basic/Driver areas (D2) and
+# added clang lit tests for the WinCE target info plus an end-to-end
+# step that compiles C with the wince triple, links it, and checks the
+# PE headers against the phase-3 comparison table.
+# Phase 5 adds the WinCE tool chain (D3): a driver lit test plus an
+# end-to-end step that builds a fake SDK sysroot (header + import
+# library), then compiles and links through the driver alone -- no
+# explicit lld-link flags -- and checks the PE headers and imports.
+# Phase 6 covers the runtime libcall names (D7): a CodeGen lit test
+# pins the __aeabi_* names for the wince triple, the soft-float E2E
+# source is broadened to exercise the FP/integer helper set, a step
+# asserts the object's undefined symbols are exactly the RTABI names
+# (no GCC-style __divdf3 names), and a final step links the FP object
+# through the driver against link-level __aeabi_* stubs (standing in
+# for compiler-rt builtins) and checks the PE headers.
+# Phase 7 finishes D7: the compiler-rt builtins are now built for
+# real for armv4t-unknown-wince (standalone builtins build driven by
+# compiler-rt/cmake/caches/WinCE.cmake), a step inventories the
+# archive's defined symbols and asserts the phase-6 RTABI names are
+# all provided, and the FP link step uses the real archive instead
+# of the stubs.
+
+on:
+  # Ported to brain-actions (phase 10b): the llvm-project fork's own
+  # Actions are disabled at a layer the API does not expose (dispatch
+  # returns 422 there), so this workflow lives here and checks out the
+  # fork explicitly.  Manual dispatch only; the original path-filtered
+  # push trigger does not apply to this repository.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # The sources under test are the fork's wince/23.1.6 branch,
+          # pinned at its current HEAD (phase 10).  Checked out at the
+          # workspace root so every step below is identical to the
+          # original workflow in the fork.
+          repository: samusun343-ai/llvm-project
+          ref: cf487241f401f9efa9261f3c65fc989fa5670530
+
+      - name: Environment
+        run: |
+          nproc; free -h; df -h "$PWD"
+          cmake --version | head -1
+          ninja --version
+          gcc --version | head -1
+          python3 --version
+          sudo apt-get update -qq && sudo apt-get install -y -qq ccache
+          ccache --version | head -1
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: wince-phase2-ccache-${{ github.ref_name }}
+          restore-keys: |
+            wince-phase2-ccache-
+
+      - name: Configure
+        run: |
+          set -o pipefail # a failing cmake must fail the step (tee hides it otherwise)
+          cmake -S llvm -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_ENABLE_PROJECTS="clang;lld" \
+            -DLLVM_TARGETS_TO_BUILD=ARM \
+            -DLLVM_ENABLE_ASSERTIONS=OFF \
+            -DLLVM_PARALLEL_LINK_JOBS=2 \
+            -DLLVM_CCACHE_BUILD=ON \
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+            2>&1 | tee configure.log
+
+      - name: Build clang, lld and test tools
+        run: |
+          set -o pipefail # a failing ninja must fail the step (tee|tail hides it otherwise)
+          ninja -C build clang lld llvm-readobj llvm-config FileCheck not count TargetParserTests \
+            llc llvm-as llvm-dis llvm-mc llvm-nm llvm-objdump llvm-pdbutil \
+            llvm-profdata llvm-symbolizer llvm-dwarfdump obj2yaml yaml2obj opt llvm-lib \
+            llvm-ar llvm-ranlib llvm-cvtres llvm-mt llvm-rc split-file llvm-dlltool 2>&1 | tee build.log | tail -3
+          ccache --show-stats || true
+
+      - name: Run Triple unit tests
+        run: |
+          build/unittests/TargetParser/TargetParserTests --gtest_filter='*Triple*' > tripletest.log 2>&1
+          tail -5 tripletest.log
+
+      - name: Run LLD COFF subsystem lit test
+        run: |
+          build/bin/llvm-lit -v build/tools/lld/test/COFF/subsystem.test > lit-subsystem.log 2>&1
+          cat lit-subsystem.log
+
+      - name: Run WinCE machine-type lit tests
+        if: always()
+        run: |
+          if ! build/bin/llvm-lit -v build/test/MC/ARM/coff-wince-machine.s \
+            build/test/MC/ARM/coff-wince-arm-relocs.s \
+            build/tools/lld/test/COFF/wince-arm-branch.s \
+            build/tools/lld/test/COFF/wince-pdata-sort.yaml \
+            build/tools/lld/test/COFF/wince-machine.s > lit-wince.log 2>&1; then
+            echo "::error::wince lit: $(sed 's/%/%25/g' lit-wince.log | tr '\n' ' ' | tail -c 1800)"
+            cat lit-wince.log
+            exit 1
+          fi
+          cat lit-wince.log
+
+      - name: Run WinCE CodeGen lit test
+        if: always()
+        run: |
+          export LLVM_SYMBOLIZER_PATH="$PWD/build/bin/llvm-symbolizer"
+          if ! build/bin/llvm-lit -v build/test/CodeGen/ARM/wince-sections.ll \
+              build/test/CodeGen/ARM/wince-libcalls.ll \
+              build/test/CodeGen/ARM/wince-pdata.ll \
+              > lit-codegen-wince.log 2>&1; then
+            echo "::error::codegen lit: $(sed 's/%/%25/g' lit-codegen-wince.log | tr '\n' ' ' | tail -c 1800)"
+            cat lit-codegen-wince.log
+            exit 1
+          fi
+          cat lit-codegen-wince.log
+
+      - name: Run WinCE clang Preprocessor lit test
+        if: always()
+        run: |
+          build/bin/llvm-lit -v build/tools/clang/test/Preprocessor/wince-arm.c \
+            > lit-clang-wince-pp.log 2>&1
+          cat lit-clang-wince-pp.log
+
+      - name: Run WinCE clang Sema lit test
+        if: always()
+        run: |
+          build/bin/llvm-lit -v build/tools/clang/test/Sema/wince-tls.c \
+            > lit-clang-wince-sema.log 2>&1
+          cat lit-clang-wince-sema.log
+
+      - name: Run LLD COFF lit suite
+        if: always()
+        run: |
+          build/bin/llvm-lit build/tools/lld/test/COFF > lit-coff.log 2>&1
+          echo "::notice::COFF suite failures: $(grep '^FAIL:' lit-coff.log | tr '\n' ' ' | head -c 600)"
+          tail -12 lit-coff.log
+
+      - name: Re-run failed COFF tests verbosely
+        if: always()
+        run: |
+          grep '^FAIL:' lit-coff.log | sed 's/^FAIL: lld :: //' | awk '{print $1}' > failed-tests.txt || true
+          if [ -s failed-tests.txt ]; then
+            build/bin/llvm-lit -v $(sed 's|^|build/tools/lld/test/|' failed-tests.txt) > lit-failed.log 2>&1 || true
+          else
+            echo "no failed tests" > lit-failed.log
+          fi
+          cat lit-failed.log
+
+      - name: Produce a Windows ARM PE and dump its headers
+        if: always()
+        run: |
+          mkdir -p pe
+          printf 'int ce_entry(void) { return 42; }\n' > pe/test.c
+          build/bin/clang --target=arm-pc-windows-msvc -c pe/test.c -o pe/test.obj
+          build/bin/llvm-readobj --file-headers pe/test.obj > pe/obj-headers.txt
+          build/bin/lld-link /subsystem:windowsce,6.0 /osversion:4.0 \
+            /base:0x10000 /stack:0x10000,0x1000 /heap:0x100000,0x1000 \
+            /entry:ce_entry /out:pe/test.exe pe/test.obj
+          build/bin/llvm-readobj --file-headers pe/test.exe > pe/exe-headers.txt
+          cat pe/exe-headers.txt
+
+      - name: Produce a WinCE PE (wince triple) and dump its headers
+        if: always()
+        run: |
+          mkdir -p pe
+          cat > pe/wince.s <<'EOF'
+              .text
+              .globl ce_entry
+              .p2align 2
+          ce_entry:
+              mov r0, #42
+              bx lr
+              .data
+              .globl ce_ptr
+          ce_ptr:
+              .word ce_entry
+          EOF
+          build/bin/llvm-mc -filetype=obj -triple=armv4t-unknown-wince \
+            pe/wince.s -o pe/wince.obj
+          build/bin/llvm-readobj --file-headers pe/wince.obj > pe/wince-obj-headers.txt
+          build/bin/lld-link /subsystem:windowsce,6.0 /osversion:4.0 \
+            /base:0x10000 /stack:0x10000,0x1000 /heap:0x100000,0x1000 \
+            /entry:ce_entry /out:pe/wince.exe pe/wince.obj
+          build/bin/llvm-readobj --file-headers pe/wince.exe > pe/wince-exe-headers.txt
+          cat pe/wince-exe-headers.txt
+
+      - name: Write WinCE C test sources
+        if: always()
+        run: |
+          mkdir -p pe
+          cat > pe/wince-c.c <<'EOF'
+          static int vsum(int n, ...);
+          static const unsigned short ce_msg[] = {0x43, 0x45, 0x00};
+
+          int ce_entry(void) {
+            if (ce_msg[0] != 0x43 || ce_msg[1] != 0x45 || ce_msg[2] != 0)
+              return 1;
+            return vsum(3, 10, 20, 12);
+          }
+
+          static int vsum(int n, ...) {
+            __builtin_va_list ap;
+            __builtin_va_start(ap, n);
+            int s = 0;
+            for (int i = 0; i < n; ++i)
+              s += __builtin_va_arg(ap, int);
+            __builtin_va_end(ap);
+            return s;
+          }
+          EOF
+          printf 'const unsigned short ce_wchar_msg[] = {0x43, 0x45, 0x00};\n' > pe/wince-wchar.c
+          cat > pe/wince-fp.c <<'EOF'
+          /* Soft-float FP/integer helper exercise (D7).  Every function
+           * is out-of-line and takes parameters, so each operation must
+           * lower to a runtime libcall whose name shows up as an
+           * undefined symbol in the object. */
+          double ce_ddiv(double a, double b) { return a / b; }
+          double ce_dadd(double a, double b) { return a + b; }
+          double ce_dmul(double a, double b) { return a * b; }
+          double ce_dsub(double a, double b) { return a - b; }
+          float ce_fdiv(float a, float b) { return a / b; }
+          float ce_fadd(float a, float b) { return a + b; }
+          int ce_dlt(double a, double b) { return a < b; }
+          int ce_deq(double a, double b) { return a == b; }
+          int ce_d2i(double a) { return (int)a; }
+          unsigned ce_d2u(double a) { return (unsigned)a; }
+          double ce_i2d(int a) { return (double)a; }
+          double ce_ll2d(long long a) { return (double)a; }
+          float ce_d2f(double a) { return (float)a; }
+          double ce_f2d(float a) { return (double)a; }
+          int ce_idiv(int a, int b) { return a / b; }
+          unsigned ce_uidiv(unsigned a, unsigned b) { return a / b; }
+          int ce_irem(int a, int b) { return a % b; }
+          long long ce_llshl(long long a, int n) { return a << n; }
+          long long ce_lldiv(long long a, long long b) { return a / b; }
+          long long ce_lmul(long long a, long long b) { return a * b; }
+          EOF
+
+      - name: Compile WinCE C (linkable) and check the object
+        if: always()
+        run: |
+          export LLVM_SYMBOLIZER_PATH="$PWD/build/bin/llvm-symbolizer"
+          if ! build/bin/clang --target=armv4t-unknown-wince -c pe/wince-c.c -o pe/wince-c.obj 2> pe/clang-c.err; then
+            echo "::error::clang wince-c: $(sed 's/%/%25/g' pe/clang-c.err | tr '\n' ' ' | head -c 1000)"
+            exit 1
+          fi
+          build/bin/llvm-readobj --file-headers pe/wince-c.obj > pe/wince-c-obj-headers.txt
+          grep -F 'Machine: IMAGE_FILE_MACHINE_THUMB (0x1C2)' pe/wince-c-obj-headers.txt
+
+      - name: Compile WinCE wchar source and check UTF-16 data
+        if: always()
+        run: |
+          export LLVM_SYMBOLIZER_PATH="$PWD/build/bin/llvm-symbolizer"
+          if ! build/bin/clang --target=armv4t-unknown-wince -c pe/wince-wchar.c -o pe/wince-wchar.obj 2> pe/clang-wchar.err; then
+            echo "::error::clang wince-wchar: $(sed 's/%/%25/g' pe/clang-wchar.err | tr '\n' ' ' | head -c 1000)"
+            exit 1
+          fi
+          build/bin/llvm-objdump -s pe/wince-wchar.obj > pe/wince-wchar-sections.txt
+          grep -F '43004500' pe/wince-wchar-sections.txt
+
+      - name: Compile WinCE soft-float source and check the libcall
+        if: always()
+        run: |
+          export LLVM_SYMBOLIZER_PATH="$PWD/build/bin/llvm-symbolizer"
+          if ! build/bin/clang --target=armv4t-unknown-wince -c pe/wince-fp.c -o pe/wince-fp.obj 2> pe/clang-fp.err; then
+            echo "::error::clang wince-fp: $(sed 's/%/%25/g' pe/clang-fp.err | tr '\n' ' ' | head -c 1000)"
+            exit 1
+          fi
+          build/bin/llvm-nm pe/wince-fp.obj > pe/wince-fp-symbols.txt
+          echo "::notice::wince-fp undefined symbols: $(awk '$1 == "U" {print $2}' pe/wince-fp-symbols.txt | tr '\n' ' ')"
+          # D7: the division helper must be the RTABI name now; the
+          # GCC-style name measured in phases 4-5 must be gone.
+          grep -F '__aeabi_ddiv' pe/wince-fp-symbols.txt
+          ! grep -F '__divdf3' pe/wince-fp-symbols.txt
+
+      - name: Check WinCE libcall names (D7)
+        if: always()
+        run: |
+          build/bin/llvm-nm -u pe/wince-fp.obj > pe/wince-fp-undef.txt
+          cat pe/wince-fp-undef.txt
+          syms=$(awk '{print $NF}' pe/wince-fp-undef.txt)
+          echo "::notice::wince-fp undefined (D7): $(echo $syms | tr '\n' ' ')"
+          problems=""
+          for sym in __aeabi_ddiv __aeabi_dadd __aeabi_dmul __aeabi_dsub \
+                     __aeabi_fdiv __aeabi_fadd __aeabi_dcmplt __aeabi_dcmpeq \
+                     __aeabi_d2iz __aeabi_d2uiz __aeabi_i2d __aeabi_l2d \
+                     __aeabi_d2f __aeabi_f2d __aeabi_idiv __aeabi_uidiv \
+                     __aeabi_idivmod __aeabi_ldivmod; do
+            echo "$syms" | grep -Fxq "$sym" || problems="$problems missing:$sym"
+          done
+          for sym in __divdf3 __adddf3 __subdf3 __muldf3 __divsf3 __addsf3 \
+                     __eqdf2 __ltdf2 __fixdfsi __fixunsdfsi __floatsidf \
+                     __floatdidf __truncdfsf2 __extendsfdf2 __divsi3 \
+                     __udivsi3 __modsi3 __umodsi3 __divdi3 __udivdi3 \
+                     __moddi3 __umoddi3 __ashldi3 __muldi3 __divmodsi4 \
+                     __udivmodsi4; do
+            echo "$syms" | grep -Fxq "$sym" && problems="$problems forbidden:$sym"
+          done
+          if [ -n "$problems" ]; then
+            echo "::error::wince-fp libcall names:$problems || undefined: $(echo $syms | tr '\n' ' ' | head -c 1200)"
+            exit 1
+          fi
+
+      - name: Configure compiler-rt builtins for WinCE (D7)
+        if: always()
+        run: |
+          if ! cmake -S compiler-rt/lib/builtins -B build-rt -G Ninja \
+              -C compiler-rt/cmake/caches/WinCE.cmake \
+              -DCMAKE_C_COMPILER="$PWD/build/bin/clang" \
+              -DCMAKE_CXX_COMPILER="$PWD/build/bin/clang++" \
+              -DCMAKE_ASM_COMPILER="$PWD/build/bin/clang" \
+              -DLLVM_CMAKE_DIR="$PWD/build/lib/cmake/llvm" \
+              > builtins-configure.log 2>&1; then
+            echo "::error::builtins configure: $(sed 's/%/%25/g' builtins-configure.log | tr '\n' ' ' | tail -c 1800)"
+            cat builtins-configure.log
+            exit 1
+          fi
+          grep -E 'Builtin supported architectures|compiler target' builtins-configure.log || true
+          tail -5 builtins-configure.log
+
+      - name: Build compiler-rt builtins for WinCE (D7)
+        if: always()
+        run: |
+          if ! cmake --build build-rt --target builtins \
+              > builtins-build.log 2>&1; then
+            echo "::error::builtins build: $(grep -i 'error' builtins-build.log | head -5 | sed 's/%/%25/g' | tr '\n' ' ' | head -c 1500)"
+            tail -60 builtins-build.log
+            exit 1
+          fi
+          mkdir -p pe
+          find build-rt -name 'libclang_rt.builtins-armv4t.a' -print -quit \
+            > pe/rtlib-path.txt
+          if [ ! -s pe/rtlib-path.txt ]; then
+            echo "::error::builtins archive libclang_rt.builtins-armv4t.a not found under build-rt"
+            find build-rt -name 'libclang_rt.*' | head
+            exit 1
+          fi
+          ls -l "$(cat pe/rtlib-path.txt)"
+          tail -3 builtins-build.log
+
+      - name: Check the WinCE builtins symbols (D7)
+        if: always()
+        run: |
+          RTLIB=$(cat pe/rtlib-path.txt)
+          build/bin/llvm-nm "$RTLIB" > builtins-symbols-raw.txt
+          awk '$2 ~ /^[TtDdBbRrWw]$/ {print $3}' builtins-symbols-raw.txt \
+            | sort -u > builtins-defined.txt
+          grep '^__aeabi_' builtins-defined.txt > builtins-aeabi.txt || true
+          echo "::notice::builtins defined symbols: $(wc -l < builtins-defined.txt), __aeabi_*: $(wc -l < builtins-aeabi.txt)"
+          echo "::notice::builtins __aeabi_* defined: $(tr '\n' ' ' < builtins-aeabi.txt | head -c 1500)"
+          problems=""
+          # The 18 undefined symbols measured in phase 6, plus the
+          # AEABI memory functions whose selection phase 6 enabled.
+          for sym in __aeabi_d2f __aeabi_d2iz __aeabi_d2uiz __aeabi_dadd \
+                     __aeabi_dcmpeq __aeabi_dcmplt __aeabi_ddiv __aeabi_dmul \
+                     __aeabi_dsub __aeabi_f2d __aeabi_fadd __aeabi_fdiv \
+                     __aeabi_i2d __aeabi_idiv __aeabi_idivmod __aeabi_l2d \
+                     __aeabi_ldivmod __aeabi_uidiv \
+                     __aeabi_memcpy __aeabi_memmove __aeabi_memset \
+                     __aeabi_memcmp; do
+            grep -Fxq "$sym" builtins-defined.txt || problems="$problems missing:$sym"
+          done
+          if [ -n "$problems" ]; then
+            echo "::error::builtins symbols:$problems"
+            exit 1
+          fi
+
+      - name: Probe WinCE compile variants (diagnostic, never fails)
+        if: always()
+        run: |
+          export LLVM_SYMBOLIZER_PATH="$PWD/build/bin/llvm-symbolizer"
+          if build/bin/clang --target=armv4t-unknown-wince -fno-unwind-tables -fno-asynchronous-unwind-tables -c pe/wince-fp.c -o pe/probe-nounwind.obj 2> pe/probe-a.err; then
+            echo "::notice::probe no-unwind-tables: OK"
+          else
+            echo "::notice::probe no-unwind-tables: FAIL $(sed 's/%/%25/g' pe/probe-a.err | tr '\n' ' ' | head -c 900)"
+          fi
+          if build/bin/clang --target=armv4t-unknown-wince -S -emit-llvm -c pe/wince-fp.c -o pe/probe-ir.ll 2> pe/probe-b.err; then
+            echo "::notice::probe emit-llvm: OK"
+          else
+            echo "::notice::probe emit-llvm: FAIL $(sed 's/%/%25/g' pe/probe-b.err | tr '\n' ' ' | head -c 900)"
+          fi
+          if build/bin/clang --target=armv4t-unknown-wince -S -c pe/wince-fp.c -o pe/probe-asm.s 2> pe/probe-c.err; then
+            echo "::notice::probe emit-asm: OK"
+          else
+            echo "::notice::probe emit-asm: FAIL $(sed 's/%/%25/g' pe/probe-c.err | tr '\n' ' ' | head -c 900)"
+          fi
+          true
+
+      - name: Link the WinCE C executable
+        if: always()
+        run: |
+          if ! build/bin/lld-link /subsystem:windowsce,6.0 /osversion:4.0 \
+            /base:0x10000 /stack:0x10000,0x1000 /heap:0x100000,0x1000 \
+            /entry:ce_entry /out:pe/wince-c.exe pe/wince-c.obj 2> pe/link-c.err; then
+            echo "::error::lld-link wince-c: $(sed 's/%/%25/g' pe/link-c.err | tr '\n' ' ' | head -c 1200)"
+            exit 1
+          fi
+
+      - name: Check the WinCE C PE headers
+        if: always()
+        run: |
+          build/bin/llvm-readobj --file-headers pe/wince-c.exe > pe/wince-c-exe-headers.txt
+          cat pe/wince-c-exe-headers.txt
+          # SizeOfHeaders is a derived field (header + section table,
+          # rounded up to FileAlignment): 512 for this one-section
+          # image.  The 1024 seen in the phase-2/3 comparisons belongs
+          # to images with larger section tables, as in the real apps
+          # the SDK line measured (header size 0x400).
+          missing=""
+          for pat in \
+            'Machine: IMAGE_FILE_MACHINE_THUMB (0x1C2)' \
+            'AddressOfEntryPoint: 0x1000' \
+            'ImageBase: 0x10000' \
+            'SectionAlignment: 4096' \
+            'FileAlignment: 512' \
+            'MajorOperatingSystemVersion: 4' \
+            'MajorSubsystemVersion: 6' \
+            'SizeOfHeaders: 512' \
+            'Subsystem: IMAGE_SUBSYSTEM_WINDOWS_CE_GUI (0x9)' \
+            'SizeOfStackReserve: 65536' \
+            'SizeOfStackCommit: 4096' \
+            'SizeOfHeapReserve: 1048576' \
+            'SizeOfHeapCommit: 4096'; do
+            grep -F "$pat" pe/wince-c-exe-headers.txt > /dev/null || missing="$missing | $pat"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::wince-c PE headers missing:$missing || full headers: $(tr '\n' ' ' < pe/wince-c-exe-headers.txt | head -c 1400)"
+            exit 1
+          fi
+
+      - name: Run WinCE driver lit test
+        if: always()
+        run: |
+          if ! build/bin/llvm-lit -v build/tools/clang/test/Driver/wince.c \
+              > lit-clang-wince-driver.log 2>&1; then
+            echo "::error::driver lit: $(sed 's/%/%25/g' lit-clang-wince-driver.log | tr '\n' ' ' | tail -c 1800)"
+            cat lit-clang-wince-driver.log
+            exit 1
+          fi
+          cat lit-clang-wince-driver.log
+
+      - name: Run llvm-dlltool machine lit test
+        if: always()
+        run: |
+          if ! build/bin/llvm-lit -v build/test/tools/llvm-dlltool/machine-opt.def \
+              > lit-dlltool.log 2>&1; then
+            echo "::error::dlltool lit: $(sed 's/%/%25/g' lit-dlltool.log | tr '\n' ' ' | tail -c 1500)"
+            cat lit-dlltool.log
+            exit 1
+          fi
+          cat lit-dlltool.log
+
+      - name: Build a fake SDK sysroot
+        if: always()
+        run: |
+          mkdir -p pe/sysroot/include pe/sysroot/lib
+          cat > pe/sysroot/include/wce.h <<'EOF'
+          #pragma once
+          /* Stand-in for an SDK header: declares one coredll import. */
+          __declspec(dllimport) int CeImportProbe(int value);
+          EOF
+          # The def uses the SDK line's format: "name @ordinal", with
+          # no NONAME keyword.
+          cat > pe/sysroot/lib/coredll.def <<'EOF'
+          LIBRARY coredll
+          EXPORTS
+          CeImportProbe @123
+          EOF
+          # -m thumb stamps the import library IMAGE_FILE_MACHINE_THUMB
+          # (0x1C2).  With -m arm (ARMNT) LLD rejects it for a 0x1C2
+          # image: "machine type arm conflicts with thumb" (measured in
+          # the first phase-5 run).
+          build/bin/llvm-dlltool -m thumb -d pe/sysroot/lib/coredll.def \
+            -l pe/sysroot/lib/coredll.lib
+          ls -l pe/sysroot/lib/
+
+      - name: Write the driver end-to-end source
+        if: always()
+        run: |
+          cat > pe/wince-sdk.c <<'EOF'
+          #include <wce.h>
+
+          int ce_entry(void) { return CeImportProbe(41) + 1; }
+          EOF
+
+      - name: Compile and link through the WinCE driver (D3)
+        if: always()
+        run: |
+          export LLVM_SYMBOLIZER_PATH="$PWD/build/bin/llvm-symbolizer"
+          build/bin/clang --target=armv4t-unknown-wince \
+            --sysroot=pe/sysroot -### pe/wince-sdk.c -o pe/wince-d3.exe \
+            > pe/d3-driver-cmds.txt 2>&1 || true
+          cat pe/d3-driver-cmds.txt
+          if ! build/bin/clang --target=armv4t-unknown-wince \
+              --sysroot=pe/sysroot pe/wince-sdk.c -o pe/wince-d3.exe \
+              2> pe/d3.err; then
+            echo "::error::driver D3 E2E: $(sed 's/%/%25/g' pe/d3.err | tr '\n' ' ' | head -c 1500)"
+            exit 1
+          fi
+
+      - name: Check the D3 PE headers and imports
+        if: always()
+        run: |
+          build/bin/llvm-readobj --file-headers pe/wince-d3.exe > pe/wince-d3-headers.txt
+          cat pe/wince-d3-headers.txt
+          build/bin/llvm-readobj --coff-imports pe/wince-d3.exe > pe/wince-d3-imports.txt
+          cat pe/wince-d3-imports.txt
+          missing=""
+          for pat in \
+            'Machine: IMAGE_FILE_MACHINE_THUMB (0x1C2)' \
+            'AddressOfEntryPoint: 0x1000' \
+            'ImageBase: 0x10000' \
+            'SectionAlignment: 4096' \
+            'FileAlignment: 512' \
+            'MajorOperatingSystemVersion: 4' \
+            'MajorSubsystemVersion: 6' \
+            'Subsystem: IMAGE_SUBSYSTEM_WINDOWS_CE_GUI (0x9)' \
+            'SizeOfStackReserve: 65536' \
+            'SizeOfStackCommit: 4096' \
+            'SizeOfHeapReserve: 1048576' \
+            'SizeOfHeapCommit: 4096'; do
+            grep -F "$pat" pe/wince-d3-headers.txt > /dev/null || missing="$missing | $pat"
+          done
+          # SizeOfHeaders is a derived field (see the phase-4 note);
+          # accept the plausible values for this small image.
+          grep -E 'SizeOfHeaders: (512|1024)' pe/wince-d3-headers.txt > /dev/null \
+            || missing="$missing | SizeOfHeaders(512|1024)"
+          grep -F 'coredll' pe/wince-d3-imports.txt > /dev/null \
+            || missing="$missing | import DLL name coredll"
+          grep -F 'CeImportProbe' pe/wince-d3-imports.txt > /dev/null \
+            || missing="$missing | import CeImportProbe"
+          if grep -q 'Ordinal:' pe/wince-d3-imports.txt; then
+            echo "::notice::D3 import form: ordinal"
+          else
+            echo "::notice::D3 import form: by-name (no Ordinal entry)"
+          fi
+          if [ -n "$missing" ]; then
+            echo "::error::wince-d3 checks missing:$missing"
+            exit 1
+          fi
+
+      - name: Check WinCE packed .pdata end-to-end (D9)
+        if: always()
+        run: |
+          # Phase 9: frameless functions get CE packed .pdata records
+          # ({function address, packed word}: format flag in bit 30,
+          # length in words in bits [23:8], prologue instruction count
+          # in bits [7:0]); functions with a frame get none.  ce_leaf
+          # is "add r0, r0, #1; bx lr", so its packed word must be
+          # exactly 0x40000200.
+          cat > pe/wince-pdata.c <<'EOF'
+          __attribute__((noinline)) int ce_leaf(int x) { return x + 1; }
+          __attribute__((noinline)) int ce_calls(int x) { return x * 3; }
+          __attribute__((noinline)) int ce_framed(int x) { return ce_calls(x) + 1; }
+          int ce_entry(void) { return ce_leaf(41) + ce_framed(1); }
+          EOF
+          export LLVM_SYMBOLIZER_PATH="$PWD/build/bin/llvm-symbolizer"
+          if ! build/bin/clang --target=armv4t-unknown-wince \
+              --sysroot=pe/sysroot -O2 -c pe/wince-pdata.c \
+              -o pe/wince-pdata.obj 2> pe/d9-obj.err; then
+            echo "::error::driver D9 object: $(sed 's/%/%25/g' pe/d9-obj.err | tr '\n' ' ' | head -c 1500)"
+            exit 1
+          fi
+          if ! build/bin/clang --target=armv4t-unknown-wince \
+              --sysroot=pe/sysroot -O2 pe/wince-pdata.c \
+              -o pe/wince-pdata.exe 2> pe/d9-link.err; then
+            echo "::error::driver D9 link: $(sed 's/%/%25/g' pe/d9-link.err | tr '\n' ' ' | head -c 1500)"
+            exit 1
+          fi
+          build/bin/llvm-readobj --file-headers pe/wince-pdata.exe \
+            > pe/wince-pdata-headers.txt
+          cat pe/wince-pdata-headers.txt
+          grep -F 'ExceptionTableSize: 0x10' pe/wince-pdata-headers.txt > /dev/null || {
+            echo "::error::D9: exception table size is not 0x10 (two records)"
+            exit 1
+          }
+          grep -E 'ExceptionTableRVA: 0x[1-9][0-9A-F]*' pe/wince-pdata-headers.txt > /dev/null || {
+            echo "::error::D9: exception table RVA is not set"
+            exit 1
+          }
+          python3 - <<'PYEOF'
+          import re, subprocess
+
+          def pdata_bytes(path):
+              out = subprocess.check_output(
+                  ['build/bin/llvm-readobj', '-x', '.pdata', path],
+                  text=True)
+              data = bytearray()
+              for line in out.splitlines():
+                  m = re.match(r'0x[0-9a-f]+ ((?:[0-9a-f]+ )+)', line)
+                  if m:
+                      for tok in m.group(1).split():
+                          data += bytes.fromhex(tok)
+              return bytes(data)
+
+          def check_words(data):
+              assert len(data) == 16, \
+                  f'expected 2 records (16 bytes), got {len(data)}'
+              words = []
+              for i in (0, 8):
+                  w = int.from_bytes(data[i + 4:i + 8], 'little')
+                  assert w & 0x40000000, f'format flag missing: {w:#x}'
+                  assert w & 0xFF == 0, f'prologue count nonzero: {w:#x}'
+                  assert (w >> 8) & 0xFFFF > 0, f'zero length: {w:#x}'
+                  assert w >> 31 == 0, f'bit 31 set: {w:#x}'
+                  words.append(w)
+              return words
+
+          # Object: exactly the two frameless functions are recorded,
+          # in source order, with image-relative relocations.
+          rel = subprocess.check_output(
+              ['build/bin/llvm-readobj', '-r', 'pe/wince-pdata.obj'],
+              text=True)
+          sym_at = {}
+          for m in re.finditer(
+                  r'0x([0-9A-F]+) IMAGE_REL_ARM_ADDR32NB (\w+)', rel):
+              sym_at[int(m.group(1), 16)] = m.group(2)
+          assert sym_at.get(0) == 'ce_leaf', sym_at
+          assert sym_at.get(8) == 'ce_calls', sym_at
+          words = check_words(pdata_bytes('pe/wince-pdata.obj'))
+          assert words[0] == 0x40000200, \
+              f'ce_leaf packed word: {words[0]:#x} != 0x40000200'
+
+          # Executable: the table is sorted by begin address and the
+          # packed words survive the link unchanged.
+          data = pdata_bytes('pe/wince-pdata.exe')
+          exe_words = check_words(data)
+          begins = [int.from_bytes(data[i:i + 4], 'little') for i in (0, 8)]
+          assert begins == sorted(begins), f'not sorted: {begins}'
+          assert all(b >= 0x1000 for b in begins), begins
+          assert sorted(exe_words) == sorted(words), (exe_words, words)
+          print('D9 pdata E2E ok: begins', [hex(b) for b in begins],
+                'words', [hex(w) for w in exe_words])
+          PYEOF
+
+      - name: Link the WinCE FP executable against the real builtins (D7)
+        if: always()
+        run: |
+          # Phase 7: the supplying side is the real compiler-rt
+          # builtins archive built above for armv4t-unknown-wince
+          # (until phase 6 this step linked link-level __aeabi_*
+          # stubs instead).  The archive members are 0x1C2 COFF
+          # objects, so the link also re-checks the machine-type
+          # agreement LLD enforces.
+          cat > pe/wince-fp-main.c <<'EOF'
+          double ce_ddiv(double a, double b);
+          int ce_entry(void) { return (int)ce_ddiv(4.0, 2.0); }
+          EOF
+          RTLIB=$(cat pe/rtlib-path.txt)
+          echo "builtins archive: $RTLIB"
+          export LLVM_SYMBOLIZER_PATH="$PWD/build/bin/llvm-symbolizer"
+          if ! build/bin/clang --target=armv4t-unknown-wince \
+              --sysroot=pe/sysroot pe/wince-fp.c \
+              pe/wince-fp-main.c "$RTLIB" \
+              -o pe/wince-fp.exe 2> pe/d7-link.err; then
+            echo "::error::driver D7 FP link (real builtins): $(sed 's/%/%25/g' pe/d7-link.err | tr '\n' ' ' | head -c 1500)"
+            exit 1
+          fi
+          build/bin/llvm-readobj --file-headers pe/wince-fp.exe > pe/wince-fp-headers.txt
+          cat pe/wince-fp-headers.txt
+          missing=""
+          # AddressOfEntryPoint is layout-derived here: ce_entry is
+          # not the first function in .text (two TUs plus the builtins
+          # archive are linked), so pin only that an entry point
+          # inside the image is set.
+          grep -E 'AddressOfEntryPoint: 0x[1-9][0-9A-F]*' pe/wince-fp-headers.txt > /dev/null \
+            || missing="$missing | AddressOfEntryPoint(nonzero)"
+          for pat in \
+            'Machine: IMAGE_FILE_MACHINE_THUMB (0x1C2)' \
+            'ImageBase: 0x10000' \
+            'SectionAlignment: 4096' \
+            'FileAlignment: 512' \
+            'MajorOperatingSystemVersion: 4' \
+            'MajorSubsystemVersion: 6' \
+            'Subsystem: IMAGE_SUBSYSTEM_WINDOWS_CE_GUI (0x9)' \
+            'SizeOfStackReserve: 65536' \
+            'SizeOfStackCommit: 4096' \
+            'SizeOfHeapReserve: 1048576' \
+            'SizeOfHeapCommit: 4096'; do
+            grep -F "$pat" pe/wince-fp-headers.txt > /dev/null || missing="$missing | $pat"
+          done
+          grep -E 'SizeOfHeaders: (512|1024)' pe/wince-fp-headers.txt > /dev/null \
+            || missing="$missing | SizeOfHeaders(512|1024)"
+          if [ -n "$missing" ]; then
+            echo "::error::wince-fp PE headers missing:$missing"
+            exit 1
+          fi
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wince-phase2-results-${{ github.run_id }}
+          path: |
+            configure.log
+            build.log
+            tripletest.log
+            lit-subsystem.log
+            lit-wince.log
+            lit-codegen-wince.log
+            lit-clang-wince-pp.log
+            lit-clang-wince-sema.log
+            lit-clang-wince-driver.log
+            lit-dlltool.log
+            lit-coff.log
+            lit-failed.log
+            builtins-configure.log
+            builtins-build.log
+            builtins-defined.txt
+            builtins-aeabi.txt
+            pe/
+          if-no-files-found: warn
