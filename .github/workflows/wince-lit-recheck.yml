@@ -1,0 +1,105 @@
+name: wince-lit-recheck
+
+# Lightweight re-judgment of LLD COFF lit tests at a given fork ref
+# (2026-11-30, wedge stage 3).  The full wince-phase2-verify run
+# rebuilds the toolchain and then runs ~35 further steps; when the
+# only question is "does this lit test pass now" (the wedge3 stage
+# needed three such rounds, each gated on a full verify build),
+# this workflow reuses the shared ccache family so the build is
+# cache-warm, builds only the tools the COFF lit suite needs, and
+# runs just the requested test path.  Cache handling mirrors the
+# fixed verify workflow: per-run key, restore-keys prefix, and an
+# explicit always() save (the combined actions/cache step never
+# saved on a primary-key hit and its post step is success()-gated,
+# which froze the verify cache at a 17% hit rate).
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "llvm-project ref (SHA, branch or tag) to check out"
+        required: true
+      test:
+        description: "lit path under build/tools/lld/test (default: whole COFF suite)"
+        required: false
+        default: "COFF"
+
+permissions:
+  contents: read
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  recheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          repository: samusun343-ai/llvm-project
+          ref: ${{ inputs.ref }}
+
+      - name: Environment
+        run: |
+          nproc; free -h; df -h "$PWD"
+          cmake --version | head -1
+          ninja --version
+          gcc --version | head -1
+          python3 --version
+          sudo apt-get update -qq && sudo apt-get install -y -qq ccache
+          ccache --version | head -1
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: wince-phase2-ccache-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            wince-phase2-ccache-
+
+      - name: Configure
+        run: |
+          set -o pipefail
+          cmake -S llvm -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_ENABLE_PROJECTS="clang;lld" \
+            -DLLVM_TARGETS_TO_BUILD=ARM \
+            -DLLVM_ENABLE_ASSERTIONS=OFF \
+            -DLLVM_PARALLEL_LINK_JOBS=2 \
+            -DLLVM_CCACHE_BUILD=ON \
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+            2>&1 | tee configure.log
+
+      - name: Build tools for the COFF lit suite
+        run: |
+          set -o pipefail
+          ninja -C build clang lld llvm-readobj llvm-config FileCheck not count \
+            llc llvm-as llvm-dis llvm-mc llvm-nm llvm-objdump llvm-pdbutil \
+            llvm-profdata llvm-symbolizer llvm-dwarfdump obj2yaml yaml2obj opt llvm-lib \
+            llvm-ar llvm-ranlib llvm-cvtres llvm-mt llvm-rc split-file llvm-dlltool 2>&1 | tee build.log | tail -3
+          ccache --show-stats || true
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: wince-phase2-ccache-${{ github.ref_name }}-${{ github.run_id }}
+
+      - name: Run lit recheck
+        run: |
+          set -o pipefail
+          build/bin/llvm-lit -v "build/tools/lld/test/${{ inputs.test }}" 2>&1 | tee lit-recheck.log | tail -25
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wince-lit-recheck-${{ github.run_id }}
+          path: |
+            lit-recheck.log
+            configure.log
+            build.log
+          if-no-files-found: warn
