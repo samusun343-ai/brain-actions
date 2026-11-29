@@ -83,6 +83,49 @@ jobs:
           make -j"$(nproc)" 2>&1 | tee build.out
           ls -la qemu-system-arm.exe
 
+      - name: Accelerator probe (POSIX)
+        if: runner.os != 'Windows'
+        working-directory: qemu/build
+        run: |
+          ./qemu-system-arm --version | tee probe.out
+          ./qemu-system-arm -accel help 2>&1 | tee -a probe.out
+          for a in kvm hvf whpx tcg; do
+            echo "=== accel $a ===" >> probe.out
+            rm -f /tmp/probe.pid
+            if timeout 15 ./qemu-system-arm -accel "$a" -machine pw-aj2 \
+                 -display none -serial none -monitor none \
+                 -pidfile /tmp/probe.pid -daemonize 2>>probe.out; then
+              echo "accel $a: STARTED" >> probe.out
+              kill "$(cat /tmp/probe.pid)" 2>/dev/null || true
+              sleep 1
+            else
+              echo "accel $a: FAILED rc=$?" >> probe.out
+            fi
+          done
+          cat probe.out
+
+      - name: Accelerator probe (Windows / MSYS2)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        working-directory: qemu/build
+        run: |
+          ./qemu-system-arm.exe --version | tee probe.out
+          ./qemu-system-arm.exe -accel help 2>&1 | tee -a probe.out
+          for a in whpx kvm hvf tcg; do
+            echo "=== accel $a ===" >> probe.out
+            rm -f /tmp/probe.pid
+            if timeout 15 ./qemu-system-arm.exe -accel "$a" -machine pw-aj2 \
+                 -display none -serial none -monitor none \
+                 -pidfile /tmp/probe.pid -daemonize 2>>probe.out; then
+              echo "accel $a: STARTED" >> probe.out
+              kill "$(cat /tmp/probe.pid)" 2>/dev/null || true
+              sleep 1
+            else
+              echo "accel $a: FAILED rc=$?" >> probe.out
+            fi
+          done
+          cat probe.out
+
       - name: Upload binary and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -94,5 +137,6 @@ jobs:
             qemu/build/configure.out
             qemu/build/build.out
             qemu/build/config.log
+            qemu/build/probe.out
           if-no-files-found: warn
           retention-days: 7
