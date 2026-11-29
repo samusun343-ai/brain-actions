@@ -1,0 +1,63 @@
+name: wince-probe3
+
+# Diagnostic probe 3 (phase 10b): bisect which driver-added cc1
+# argument flips __WCHAR_TYPE__ from "unsigned short" (raw cc1) to
+# "unsigned int" (driver) for armv4t-unknown-wince.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          repository: samusun343-ai/llvm-project
+          ref: 57cf2f55be5669e1f703cfc82655f2faa37a75d6
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: wince-phase2-ccache-${{ github.ref_name }}
+          restore-keys: |
+            wince-phase2-ccache-
+
+      - name: Configure and build clang
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq ccache
+          cmake -S llvm -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_ENABLE_PROJECTS="clang;lld" \
+            -DLLVM_TARGETS_TO_BUILD=ARM \
+            -DLLVM_ENABLE_ASSERTIONS=OFF \
+            -DLLVM_PARALLEL_LINK_JOBS=2 \
+            -DLLVM_CCACHE_BUILD=ON \
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF 2>&1 | tail -2
+          ninja -C build clang 2>&1 | tail -2
+
+      - name: Bisect the wchar flip
+        if: always()
+        run: |
+          wt() { build/bin/clang -cc1 -triple armv4t-unknown-wince "$@" -E -dM -x c /dev/null 2>/dev/null | grep '__WCHAR_TYPE__' || echo "(no output)"; }
+          echo "::notice::base: $(wt)"
+          echo "::notice::cpu+abi: $(wt -target-cpu arm7tdmi -target-abi aapcs)"
+          echo "::notice::softfloat: $(wt -msoft-float -mfloat-abi soft -target-feature +soft-float -target-feature +soft-float-abi)"
+          echo "::notice::nosignedchar: $(wt -fno-signed-char)"
+          echo "::notice::gnucver: $(wt -fgnuc-version=4.2.1)"
+          echo "::notice::declspec: $(wt -fdeclspec)"
+          echo "::notice::framepointer: $(wt -mframe-pointer=none)"
+          echo "::notice::reloc: $(wt -mrelocation-model static)"
+          echo "::notice::all-features: $(wt -target-feature +soft-float -target-feature +soft-float-abi -target-feature -vfp2 -target-feature +strict-align)"
+          echo "::notice::cpu-only: $(wt -target-cpu arm7tdmi)"
+          echo "::notice::abi-only: $(wt -target-abi aapcs)"
