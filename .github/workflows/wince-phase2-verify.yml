@@ -65,7 +65,7 @@ jobs:
           # workspace root so every step below is identical to the
           # original workflow in the fork.
           repository: samusun343-ai/llvm-project
-          ref: dfd158695e13daedb93c85bc33ebc22fd635cca8
+          ref: ec125e4681d53d5e82f5837a3dd82d2757761b55
 
       - name: Environment
         run: |
