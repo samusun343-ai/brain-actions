@@ -1,0 +1,163 @@
+name: wince-qemu-test
+
+# Run the WinCE QEMU test harness on a GitHub-hosted runner.
+# The harness + test-app packages live in samusun343-ai/wince-qemu-tests;
+# this workflow only defines the runner steps.
+#
+# Dispatch (Actions -> wince-qemu-test -> Run workflow) with:
+#   test:        kittest | test12
+#   timeout_min: boot timeout in minutes (default 120)
+#   tag:         run label (default: auto timestamp)
+#
+# The runner: frees disk, checks out the harness repo, fetches QEMU
+# (CI artifact, or builds it from source as a fallback), fetches the
+# eMMC (cached, sha256-verified), builds sd.img from the app package,
+# runs run_boot.py (QMP + screendump + send-key, snapshot=on), and
+# uploads the results as an artifact (30 days).
+#
+# Notes:
+# - Standard runner is 4 vCPU / 16 GB RAM; 14 GB free disk is the
+#   GUARANTEE, not the disk size -- the image carries ~30 GB of
+#   preinstalled tools, and the first step deletes the unused ones
+#   (Android SDK ~12 GB, dotnet, ghcup, CodeQL) to free tens of GB.
+# - The eMMC (6.6 GB) comes from the public wince-imgs release;
+#   QEMU from the public qemu repo's CI.  No kit files are ever
+#   published or downloaded here (test apps are built locally).
+# - QEMU runs with snapshot=on, NEVER on an original image.
+
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'Test to run'
+        required: true
+        default: 'kittest'
+        type: choice
+        options:
+          - kittest
+          - test12
+      timeout_min:
+        description: 'Boot timeout in minutes'
+        required: false
+        default: '120'
+        type: string
+      tag:
+        description: 'Run label (default: auto timestamp)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  qemu-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      EMMC_SHA: 4832a4eb34e76e4ee345580ffabd229610806d00f31d81349b7a14ba75210f23
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet \
+            /usr/local/.ghcup /opt/ghc /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          sudo apt-get clean || true
+          df -h /
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mtools python3
+
+      - name: Checkout harness repo
+        uses: actions/checkout@v4
+        with:
+          repository: samusun343-ai/wince-qemu-tests
+          path: harness
+
+      - name: Select test package
+        id: select
+        run: |
+          case "${{ inputs.test }}" in
+            kittest)
+              echo "app_dir=harness/apps/kittest/KitTest" >> "$GITHUB_OUTPUT"
+              echo "app_name=KitTest" >> "$GITHUB_OUTPUT" ;;
+            test12)
+              echo "app_dir=harness/apps/test12/Test12" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test12" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "unknown test: ${{ inputs.test }}"; exit 1 ;;
+          esac
+
+      - name: Fetch QEMU (CI artifact)
+        id: fetch-qemu
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 harness/harness/fetch_qemu.py \
+            --out qemu/qemu-system-arm
+
+      - name: Build QEMU from source (fallback)
+        if: steps.fetch-qemu.outcome == 'failure'
+        run: |
+          sudo apt-get install -y -qq build-essential ninja-build \
+            pkg-config libglib2.0-dev libpixman-1-dev libsdl2-dev \
+            python3 python3-venv meson
+          git clone --depth 1 --branch brain \
+            https://github.com/samusun343-ai/qemu.git qemu-src
+          mkdir qemu-src/build && cd qemu-src/build
+          ../configure --target-list=arm-softmmu --enable-sdl \
+            --disable-werror --disable-docs --disable-guest-agent \
+            --disable-slirp
+          make -j"$(nproc)"
+          ls -la qemu-system-arm
+          echo "QEMU_BIN=$PWD/qemu-system-arm" >> "$GITHUB_ENV"
+
+      - name: Restore eMMC cache
+        id: restore-emmc
+        uses: actions/cache/restore@v4
+        with:
+          path: emmc.img
+          key: emmc-${{ env.EMMC_SHA }}
+
+      - name: Fetch eMMC
+        run: |
+          python3 harness/harness/fetch_emmc.py \
+            --out emmc.img --sha "${{ env.EMMC_SHA }}"
+
+      - name: Save eMMC cache
+        if: steps.restore-emmc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: emmc.img
+          key: emmc-${{ env.EMMC_SHA }}
+
+      - name: Build sd.img
+        run: |
+          python3 harness/harness/make_sdimg.py \
+            --app-dir "${{ steps.select.outputs.app_dir }}" \
+            --out sd.img
+
+      - name: Run QEMU test
+        run: |
+          python3 harness/harness/run_boot.py sd.img \
+            --qemu "$QEMU_BIN" \
+            --emmc emmc.img \
+            --nav harness/harness/qemu-nav-v7.json \
+            --workdir work \
+            --app "${{ steps.select.outputs.app_name }}" \
+            --timeout-min "${{ inputs.timeout_min }}" \
+            --tag "${{ inputs.tag }}"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-results-${{ inputs.test }}-${{ github.run_id }}
+          path: |
+            work/results/
+            work/logs/
+            work/shots/*/shot-*-final.ppm
+          if-no-files-found: warn
+          retention-days: 30
