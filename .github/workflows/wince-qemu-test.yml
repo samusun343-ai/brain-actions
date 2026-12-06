@@ -122,6 +122,13 @@ jobs:
           key: emmc-${{ env.EMMC_SHA }}
 
       - name: Fetch eMMC
+        # wince-imgs is PRIVATE: the workflow's own GITHUB_TOKEN
+        # cannot read another private repo.  WINCE_IMGS_PAT is a
+        # repository secret in brain-actions holding a PAT with
+        # read access to samusun343-ai/wince-imgs.  Without it the
+        # release lookup 404s (see harness/harness/fetch_emmc.py).
+        env:
+          GH_TOKEN: ${{ secrets.WINCE_IMGS_PAT }}
         run: |
           python3 harness/harness/fetch_emmc.py \
             --out emmc.img --sha "${{ env.EMMC_SHA }}"
