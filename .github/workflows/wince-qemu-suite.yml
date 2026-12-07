@@ -20,12 +20,14 @@ name: wince-qemu-suite
 #                name is appended, so each job's results land in its
 #                own subdirectory.
 #
-# Matrix (17 + 3 + 59 = 79 entries -- the apps actually committed to
+# Matrix (17 + 3 + 59 + 143 = 222 entries -- the apps actually committed to
 # samusun343-ai/wince-qemu-tests; see work/runner-suite/design.md
 # section 7 for the full 21-entry plan and why these differ):
 #   shard-01a, shard-01b (generated 0-arg sweep, T01)
 #   shard-01b1/01b2/01b3 (one-call-per-boot split of shard-01b, T01)
 #   shard-03a (25), shard-03b (10), shard-03c (24) (1-arg sweep, T03)
+#   shard-04a (38), shard-04b (35), shard-04c (31), shard-04d (39)
+#   (multi-arg sweep, T04)
 #   test11s37 (NEW: S37 safe batch extracted from test11.c)
 #   test2, test4, test5, test6, test6b, test7, test8, test9,
 #   test11a, test11b, test12b, test13b, test14b, test2dll
@@ -91,7 +93,7 @@ jobs:
         run: |
           python3 - <<'EOF'
           import json, os
-          all_pkgs = [
+                    all_pkgs = [
                       "shard-01a", "shard-01b", "shard-01b1", "shard-01b2",
                       "shard-01b3", "shard-03a-acfb_papps", "shard-03a-ceddk", "shard-03a-ceshell",
                       "shard-03a-commctrl", "shard-03a-commdlg", "shard-03a-copydll", "shard-03a-coredll-1",
@@ -108,10 +110,46 @@ jobs:
                       "shard-03c-notify", "shard-03c-ole32", "shard-03c-sharplib-1", "shard-03c-sharplib-2",
                       "shard-03c-sharplib-3", "shard-03c-shellcelog", "shard-03c-vt_chi", "shard-03c-vt_eng",
                       "shard-03c-vt_jpn", "shard-03c-ws2", "shard-03c-xmdfviewerdll", "shard-03c-zlib",
-                      "test11s37", "test2", "test4", "test5",
-                      "test6", "test6b", "test7", "test8",
-                      "test9", "test11a", "test11b", "test12b",
-                      "test13b", "test14b", "test2dll"]
+                      "shard-04a-acfb_papps", "shard-04a-ceddk", "shard-04a-commctrl", "shard-04a-coredll-1",
+                      "shard-04a-coredll-2", "shard-04a-coredll-3", "shard-04a-coredll-4", "shard-04a-coredll-5",
+                      "shard-04a-coredll-6", "shard-04a-coredll-7", "shard-04a-coredll-8", "shard-04a-edwdif",
+                      "shard-04a-edwecli", "shard-04a-edwexp", "shard-04a-edwopt", "shard-04a-edwsta",
+                      "shard-04a-hwr_predict", "shard-04a-hwrnb_predict", "shard-04a-ieceext", "shard-04a-msacmce",
+                      "shard-04a-msdmo", "shard-04a-nspm", "shard-04a-ole32", "shard-04a-oleaut32-1",
+                      "shard-04a-oleaut32-2", "shard-04a-oleaut32-3", "shard-04a-sharplib-1", "shard-04a-sharplib-2",
+                      "shard-04a-shcore", "shard-04a-shellcelog", "shard-04a-shlwapi", "shard-04a-toolhelp",
+                      "shard-04a-vt_chi", "shard-04a-vt_eng", "shard-04a-vt_jpn", "shard-04a-winsock",
+                      "shard-04a-ws2", "shard-04a-xmdfviewerdll", "shard-04b-acfb_papps", "shard-04b-ceshell",
+                      "shard-04b-commctrl", "shard-04b-coredll-1", "shard-04b-coredll-2", "shard-04b-coredll-3",
+                      "shard-04b-coredll-4", "shard-04b-coredll-5", "shard-04b-ddraw", "shard-04b-edasyncflt",
+                      "shard-04b-edwecli", "shard-04b-edwmap", "shard-04b-edwopt", "shard-04b-edwsta",
+                      "shard-04b-hwrnb_predict", "shard-04b-ieceext", "shard-04b-imaging", "shard-04b-msacmce",
+                      "shard-04b-msdmo", "shard-04b-ole32", "shard-04b-oleaut32-1", "shard-04b-oleaut32-2",
+                      "shard-04b-quartz", "shard-04b-sharplib", "shard-04b-shcore", "shard-04b-shdocvw",
+                      "shard-04b-shlwapi", "shard-04b-uspce", "shard-04b-vt_chi", "shard-04b-vt_eng",
+                      "shard-04b-vt_jpn", "shard-04b-winsock", "shard-04b-ws2", "shard-04b-xmdfviewerdll",
+                      "shard-04b-zlib", "shard-04c-acfb_papps", "shard-04c-ceddk", "shard-04c-ceshell",
+                      "shard-04c-commctrl", "shard-04c-coredll-1", "shard-04c-coredll-2", "shard-04c-coredll-3",
+                      "shard-04c-coredll-4", "shard-04c-edwdif", "shard-04c-edwecli", "shard-04c-edwgsp",
+                      "shard-04c-edwsta", "shard-04c-hwr_dllchn", "shard-04c-hwrnb_dllen", "shard-04c-hwrnb_dlljp",
+                      "shard-04c-hwrnb_predict", "shard-04c-ieceext", "shard-04c-msacmce", "shard-04c-ole32",
+                      "shard-04c-oleaut32", "shard-04c-sharplib-1", "shard-04c-sharplib-2", "shard-04c-shlwapi",
+                      "shard-04c-uspce", "shard-04c-vt_chi", "shard-04c-vt_eng", "shard-04c-vt_jpn",
+                      "shard-04c-winsock", "shard-04c-ws2", "shard-04c-xmdfviewerdll", "shard-04c-zlib",
+                      "shard-04d-acfb_papps", "shard-04d-ceddk", "shard-04d-commctrl", "shard-04d-coredll-1",
+                      "shard-04d-coredll-2", "shard-04d-coredll-3", "shard-04d-coredll-4", "shard-04d-coredll-5",
+                      "shard-04d-edwecli", "shard-04d-edwexp", "shard-04d-edwgsp", "shard-04d-edwopt",
+                      "shard-04d-hwr_dlljpn", "shard-04d-hwr_dllkor", "shard-04d-hwrnb_dlljp", "shard-04d-hwrnb_predict",
+                      "shard-04d-ieceext", "shard-04d-imaadpcm", "shard-04d-msacmce", "shard-04d-msadpcm",
+                      "shard-04d-msdmo", "shard-04d-notify", "shard-04d-ole32", "shard-04d-oleaut32",
+                      "shard-04d-sharplib-1", "shard-04d-sharplib-2", "shard-04d-shlwapi", "shard-04d-softkb",
+                      "shard-04d-timesvc", "shard-04d-uiproxy", "shard-04d-uspce", "shard-04d-vt_chi",
+                      "shard-04d-vt_eng", "shard-04d-vt_jpn", "shard-04d-winsock", "shard-04d-ws2",
+                      "shard-04d-wspm", "shard-04d-xmdfviewerdll", "shard-04d-zlib", "test11s37",
+                      "test2", "test4", "test5", "test6",
+                      "test6b", "test7", "test8", "test9",
+                      "test11a", "test11b", "test12b", "test13b",
+                      "test14b", "test2dll"]
           want = os.environ.get("PACKAGES", "all").strip()
           if want == "all" or not want:
               sel = all_pkgs
@@ -395,6 +433,435 @@ jobs:
             shard-03c-zlib)
               echo "app_dir=harness/apps/suite03c-zlib/Shard03CZlib" >> "$GITHUB_OUTPUT"
               echo "app_name=Shard03CZlib" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-acfb_papps)
+              echo "app_dir=harness/apps/suite04a-acfb_papps/Shard04AAcfbPapps" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AAcfbPapps" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-ceddk)
+              echo "app_dir=harness/apps/suite04a-ceddk/Shard04ACeddk" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ACeddk" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-commctrl)
+              echo "app_dir=harness/apps/suite04a-commctrl/Shard04ACommctrl" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ACommctrl" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-coredll-1)
+              echo "app_dir=harness/apps/suite04a-coredll-1/Shard04ACoredll1" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ACoredll1" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-coredll-2)
+              echo "app_dir=harness/apps/suite04a-coredll-2/Shard04ACoredll2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ACoredll2" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-coredll-3)
+              echo "app_dir=harness/apps/suite04a-coredll-3/Shard04ACoredll3" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ACoredll3" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-coredll-4)
+              echo "app_dir=harness/apps/suite04a-coredll-4/Shard04ACoredll4" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ACoredll4" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-coredll-5)
+              echo "app_dir=harness/apps/suite04a-coredll-5/Shard04ACoredll5" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ACoredll5" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-coredll-6)
+              echo "app_dir=harness/apps/suite04a-coredll-6/Shard04ACoredll6" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ACoredll6" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-coredll-7)
+              echo "app_dir=harness/apps/suite04a-coredll-7/Shard04ACoredll7" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ACoredll7" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-coredll-8)
+              echo "app_dir=harness/apps/suite04a-coredll-8/Shard04ACoredll8" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ACoredll8" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-edwdif)
+              echo "app_dir=harness/apps/suite04a-edwdif/Shard04AEdwdif" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AEdwdif" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-edwecli)
+              echo "app_dir=harness/apps/suite04a-edwecli/Shard04AEdwecli" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AEdwecli" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-edwexp)
+              echo "app_dir=harness/apps/suite04a-edwexp/Shard04AEdwexp" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AEdwexp" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-edwopt)
+              echo "app_dir=harness/apps/suite04a-edwopt/Shard04AEdwopt" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AEdwopt" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-edwsta)
+              echo "app_dir=harness/apps/suite04a-edwsta/Shard04AEdwsta" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AEdwsta" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-hwr_predict)
+              echo "app_dir=harness/apps/suite04a-hwr_predict/Shard04AHwrPredict" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AHwrPredict" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-hwrnb_predict)
+              echo "app_dir=harness/apps/suite04a-hwrnb_predict/Shard04AHwrnbPredict" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AHwrnbPredict" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-ieceext)
+              echo "app_dir=harness/apps/suite04a-ieceext/Shard04AIeceext" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AIeceext" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-msacmce)
+              echo "app_dir=harness/apps/suite04a-msacmce/Shard04AMsacmce" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AMsacmce" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-msdmo)
+              echo "app_dir=harness/apps/suite04a-msdmo/Shard04AMsdmo" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AMsdmo" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-nspm)
+              echo "app_dir=harness/apps/suite04a-nspm/Shard04ANspm" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ANspm" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-ole32)
+              echo "app_dir=harness/apps/suite04a-ole32/Shard04AOle32" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AOle32" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-oleaut32-1)
+              echo "app_dir=harness/apps/suite04a-oleaut32-1/Shard04AOleaut321" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AOleaut321" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-oleaut32-2)
+              echo "app_dir=harness/apps/suite04a-oleaut32-2/Shard04AOleaut322" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AOleaut322" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-oleaut32-3)
+              echo "app_dir=harness/apps/suite04a-oleaut32-3/Shard04AOleaut323" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AOleaut323" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-sharplib-1)
+              echo "app_dir=harness/apps/suite04a-sharplib-1/Shard04ASharplib1" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ASharplib1" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-sharplib-2)
+              echo "app_dir=harness/apps/suite04a-sharplib-2/Shard04ASharplib2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04ASharplib2" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-shcore)
+              echo "app_dir=harness/apps/suite04a-shcore/Shard04AShcore" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AShcore" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-shellcelog)
+              echo "app_dir=harness/apps/suite04a-shellcelog/Shard04AShellcelog" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AShellcelog" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-shlwapi)
+              echo "app_dir=harness/apps/suite04a-shlwapi/Shard04AShlwapi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AShlwapi" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-toolhelp)
+              echo "app_dir=harness/apps/suite04a-toolhelp/Shard04AToolhelp" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AToolhelp" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-vt_chi)
+              echo "app_dir=harness/apps/suite04a-vt_chi/Shard04AVtChi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AVtChi" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-vt_eng)
+              echo "app_dir=harness/apps/suite04a-vt_eng/Shard04AVtEng" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AVtEng" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-vt_jpn)
+              echo "app_dir=harness/apps/suite04a-vt_jpn/Shard04AVtJpn" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AVtJpn" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-winsock)
+              echo "app_dir=harness/apps/suite04a-winsock/Shard04AWinsock" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AWinsock" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-ws2)
+              echo "app_dir=harness/apps/suite04a-ws2/Shard04AWs2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AWs2" >> "$GITHUB_OUTPUT" ;;
+            shard-04a-xmdfviewerdll)
+              echo "app_dir=harness/apps/suite04a-xmdfviewerdll/Shard04AXmdfviewerdll" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04AXmdfviewerdll" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-acfb_papps)
+              echo "app_dir=harness/apps/suite04b-acfb_papps/Shard04BAcfbPapps" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BAcfbPapps" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-ceshell)
+              echo "app_dir=harness/apps/suite04b-ceshell/Shard04BCeshell" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BCeshell" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-commctrl)
+              echo "app_dir=harness/apps/suite04b-commctrl/Shard04BCommctrl" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BCommctrl" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-coredll-1)
+              echo "app_dir=harness/apps/suite04b-coredll-1/Shard04BCoredll1" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BCoredll1" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-coredll-2)
+              echo "app_dir=harness/apps/suite04b-coredll-2/Shard04BCoredll2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BCoredll2" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-coredll-3)
+              echo "app_dir=harness/apps/suite04b-coredll-3/Shard04BCoredll3" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BCoredll3" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-coredll-4)
+              echo "app_dir=harness/apps/suite04b-coredll-4/Shard04BCoredll4" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BCoredll4" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-coredll-5)
+              echo "app_dir=harness/apps/suite04b-coredll-5/Shard04BCoredll5" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BCoredll5" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-ddraw)
+              echo "app_dir=harness/apps/suite04b-ddraw/Shard04BDdraw" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BDdraw" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-edasyncflt)
+              echo "app_dir=harness/apps/suite04b-edasyncflt/Shard04BEdasyncflt" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BEdasyncflt" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-edwecli)
+              echo "app_dir=harness/apps/suite04b-edwecli/Shard04BEdwecli" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BEdwecli" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-edwmap)
+              echo "app_dir=harness/apps/suite04b-edwmap/Shard04BEdwmap" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BEdwmap" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-edwopt)
+              echo "app_dir=harness/apps/suite04b-edwopt/Shard04BEdwopt" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BEdwopt" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-edwsta)
+              echo "app_dir=harness/apps/suite04b-edwsta/Shard04BEdwsta" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BEdwsta" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-hwrnb_predict)
+              echo "app_dir=harness/apps/suite04b-hwrnb_predict/Shard04BHwrnbPredict" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BHwrnbPredict" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-ieceext)
+              echo "app_dir=harness/apps/suite04b-ieceext/Shard04BIeceext" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BIeceext" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-imaging)
+              echo "app_dir=harness/apps/suite04b-imaging/Shard04BImaging" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BImaging" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-msacmce)
+              echo "app_dir=harness/apps/suite04b-msacmce/Shard04BMsacmce" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BMsacmce" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-msdmo)
+              echo "app_dir=harness/apps/suite04b-msdmo/Shard04BMsdmo" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BMsdmo" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-ole32)
+              echo "app_dir=harness/apps/suite04b-ole32/Shard04BOle32" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BOle32" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-oleaut32-1)
+              echo "app_dir=harness/apps/suite04b-oleaut32-1/Shard04BOleaut321" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BOleaut321" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-oleaut32-2)
+              echo "app_dir=harness/apps/suite04b-oleaut32-2/Shard04BOleaut322" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BOleaut322" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-quartz)
+              echo "app_dir=harness/apps/suite04b-quartz/Shard04BQuartz" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BQuartz" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-sharplib)
+              echo "app_dir=harness/apps/suite04b-sharplib/Shard04BSharplib" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BSharplib" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-shcore)
+              echo "app_dir=harness/apps/suite04b-shcore/Shard04BShcore" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BShcore" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-shdocvw)
+              echo "app_dir=harness/apps/suite04b-shdocvw/Shard04BShdocvw" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BShdocvw" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-shlwapi)
+              echo "app_dir=harness/apps/suite04b-shlwapi/Shard04BShlwapi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BShlwapi" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-uspce)
+              echo "app_dir=harness/apps/suite04b-uspce/Shard04BUspce" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BUspce" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-vt_chi)
+              echo "app_dir=harness/apps/suite04b-vt_chi/Shard04BVtChi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BVtChi" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-vt_eng)
+              echo "app_dir=harness/apps/suite04b-vt_eng/Shard04BVtEng" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BVtEng" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-vt_jpn)
+              echo "app_dir=harness/apps/suite04b-vt_jpn/Shard04BVtJpn" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BVtJpn" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-winsock)
+              echo "app_dir=harness/apps/suite04b-winsock/Shard04BWinsock" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BWinsock" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-ws2)
+              echo "app_dir=harness/apps/suite04b-ws2/Shard04BWs2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BWs2" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-xmdfviewerdll)
+              echo "app_dir=harness/apps/suite04b-xmdfviewerdll/Shard04BXmdfviewerdll" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BXmdfviewerdll" >> "$GITHUB_OUTPUT" ;;
+            shard-04b-zlib)
+              echo "app_dir=harness/apps/suite04b-zlib/Shard04BZlib" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04BZlib" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-acfb_papps)
+              echo "app_dir=harness/apps/suite04c-acfb_papps/Shard04CAcfbPapps" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CAcfbPapps" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-ceddk)
+              echo "app_dir=harness/apps/suite04c-ceddk/Shard04CCeddk" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CCeddk" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-ceshell)
+              echo "app_dir=harness/apps/suite04c-ceshell/Shard04CCeshell" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CCeshell" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-commctrl)
+              echo "app_dir=harness/apps/suite04c-commctrl/Shard04CCommctrl" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CCommctrl" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-coredll-1)
+              echo "app_dir=harness/apps/suite04c-coredll-1/Shard04CCoredll1" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CCoredll1" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-coredll-2)
+              echo "app_dir=harness/apps/suite04c-coredll-2/Shard04CCoredll2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CCoredll2" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-coredll-3)
+              echo "app_dir=harness/apps/suite04c-coredll-3/Shard04CCoredll3" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CCoredll3" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-coredll-4)
+              echo "app_dir=harness/apps/suite04c-coredll-4/Shard04CCoredll4" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CCoredll4" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-edwdif)
+              echo "app_dir=harness/apps/suite04c-edwdif/Shard04CEdwdif" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CEdwdif" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-edwecli)
+              echo "app_dir=harness/apps/suite04c-edwecli/Shard04CEdwecli" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CEdwecli" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-edwgsp)
+              echo "app_dir=harness/apps/suite04c-edwgsp/Shard04CEdwgsp" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CEdwgsp" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-edwsta)
+              echo "app_dir=harness/apps/suite04c-edwsta/Shard04CEdwsta" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CEdwsta" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-hwr_dllchn)
+              echo "app_dir=harness/apps/suite04c-hwr_dllchn/Shard04CHwrDllchn" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CHwrDllchn" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-hwrnb_dllen)
+              echo "app_dir=harness/apps/suite04c-hwrnb_dllen/Shard04CHwrnbDllen" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CHwrnbDllen" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-hwrnb_dlljp)
+              echo "app_dir=harness/apps/suite04c-hwrnb_dlljp/Shard04CHwrnbDlljp" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CHwrnbDlljp" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-hwrnb_predict)
+              echo "app_dir=harness/apps/suite04c-hwrnb_predict/Shard04CHwrnbPredict" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CHwrnbPredict" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-ieceext)
+              echo "app_dir=harness/apps/suite04c-ieceext/Shard04CIeceext" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CIeceext" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-msacmce)
+              echo "app_dir=harness/apps/suite04c-msacmce/Shard04CMsacmce" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CMsacmce" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-ole32)
+              echo "app_dir=harness/apps/suite04c-ole32/Shard04COle32" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04COle32" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-oleaut32)
+              echo "app_dir=harness/apps/suite04c-oleaut32/Shard04COleaut32" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04COleaut32" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-sharplib-1)
+              echo "app_dir=harness/apps/suite04c-sharplib-1/Shard04CSharplib1" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CSharplib1" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-sharplib-2)
+              echo "app_dir=harness/apps/suite04c-sharplib-2/Shard04CSharplib2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CSharplib2" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-shlwapi)
+              echo "app_dir=harness/apps/suite04c-shlwapi/Shard04CShlwapi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CShlwapi" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-uspce)
+              echo "app_dir=harness/apps/suite04c-uspce/Shard04CUspce" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CUspce" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-vt_chi)
+              echo "app_dir=harness/apps/suite04c-vt_chi/Shard04CVtChi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CVtChi" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-vt_eng)
+              echo "app_dir=harness/apps/suite04c-vt_eng/Shard04CVtEng" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CVtEng" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-vt_jpn)
+              echo "app_dir=harness/apps/suite04c-vt_jpn/Shard04CVtJpn" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CVtJpn" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-winsock)
+              echo "app_dir=harness/apps/suite04c-winsock/Shard04CWinsock" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CWinsock" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-ws2)
+              echo "app_dir=harness/apps/suite04c-ws2/Shard04CWs2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CWs2" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-xmdfviewerdll)
+              echo "app_dir=harness/apps/suite04c-xmdfviewerdll/Shard04CXmdfviewerdll" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CXmdfviewerdll" >> "$GITHUB_OUTPUT" ;;
+            shard-04c-zlib)
+              echo "app_dir=harness/apps/suite04c-zlib/Shard04CZlib" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04CZlib" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-acfb_papps)
+              echo "app_dir=harness/apps/suite04d-acfb_papps/Shard04DAcfbPapps" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DAcfbPapps" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-ceddk)
+              echo "app_dir=harness/apps/suite04d-ceddk/Shard04DCeddk" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DCeddk" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-commctrl)
+              echo "app_dir=harness/apps/suite04d-commctrl/Shard04DCommctrl" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DCommctrl" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-coredll-1)
+              echo "app_dir=harness/apps/suite04d-coredll-1/Shard04DCoredll1" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DCoredll1" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-coredll-2)
+              echo "app_dir=harness/apps/suite04d-coredll-2/Shard04DCoredll2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DCoredll2" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-coredll-3)
+              echo "app_dir=harness/apps/suite04d-coredll-3/Shard04DCoredll3" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DCoredll3" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-coredll-4)
+              echo "app_dir=harness/apps/suite04d-coredll-4/Shard04DCoredll4" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DCoredll4" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-coredll-5)
+              echo "app_dir=harness/apps/suite04d-coredll-5/Shard04DCoredll5" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DCoredll5" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-edwecli)
+              echo "app_dir=harness/apps/suite04d-edwecli/Shard04DEdwecli" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DEdwecli" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-edwexp)
+              echo "app_dir=harness/apps/suite04d-edwexp/Shard04DEdwexp" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DEdwexp" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-edwgsp)
+              echo "app_dir=harness/apps/suite04d-edwgsp/Shard04DEdwgsp" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DEdwgsp" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-edwopt)
+              echo "app_dir=harness/apps/suite04d-edwopt/Shard04DEdwopt" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DEdwopt" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-hwr_dlljpn)
+              echo "app_dir=harness/apps/suite04d-hwr_dlljpn/Shard04DHwrDlljpn" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DHwrDlljpn" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-hwr_dllkor)
+              echo "app_dir=harness/apps/suite04d-hwr_dllkor/Shard04DHwrDllkor" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DHwrDllkor" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-hwrnb_dlljp)
+              echo "app_dir=harness/apps/suite04d-hwrnb_dlljp/Shard04DHwrnbDlljp" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DHwrnbDlljp" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-hwrnb_predict)
+              echo "app_dir=harness/apps/suite04d-hwrnb_predict/Shard04DHwrnbPredict" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DHwrnbPredict" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-ieceext)
+              echo "app_dir=harness/apps/suite04d-ieceext/Shard04DIeceext" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DIeceext" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-imaadpcm)
+              echo "app_dir=harness/apps/suite04d-imaadpcm/Shard04DImaadpcm" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DImaadpcm" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-msacmce)
+              echo "app_dir=harness/apps/suite04d-msacmce/Shard04DMsacmce" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DMsacmce" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-msadpcm)
+              echo "app_dir=harness/apps/suite04d-msadpcm/Shard04DMsadpcm" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DMsadpcm" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-msdmo)
+              echo "app_dir=harness/apps/suite04d-msdmo/Shard04DMsdmo" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DMsdmo" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-notify)
+              echo "app_dir=harness/apps/suite04d-notify/Shard04DNotify" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DNotify" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-ole32)
+              echo "app_dir=harness/apps/suite04d-ole32/Shard04DOle32" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DOle32" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-oleaut32)
+              echo "app_dir=harness/apps/suite04d-oleaut32/Shard04DOleaut32" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DOleaut32" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-sharplib-1)
+              echo "app_dir=harness/apps/suite04d-sharplib-1/Shard04DSharplib1" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DSharplib1" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-sharplib-2)
+              echo "app_dir=harness/apps/suite04d-sharplib-2/Shard04DSharplib2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DSharplib2" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-shlwapi)
+              echo "app_dir=harness/apps/suite04d-shlwapi/Shard04DShlwapi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DShlwapi" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-softkb)
+              echo "app_dir=harness/apps/suite04d-softkb/Shard04DSoftkb" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DSoftkb" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-timesvc)
+              echo "app_dir=harness/apps/suite04d-timesvc/Shard04DTimesvc" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DTimesvc" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-uiproxy)
+              echo "app_dir=harness/apps/suite04d-uiproxy/Shard04DUiproxy" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DUiproxy" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-uspce)
+              echo "app_dir=harness/apps/suite04d-uspce/Shard04DUspce" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DUspce" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-vt_chi)
+              echo "app_dir=harness/apps/suite04d-vt_chi/Shard04DVtChi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DVtChi" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-vt_eng)
+              echo "app_dir=harness/apps/suite04d-vt_eng/Shard04DVtEng" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DVtEng" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-vt_jpn)
+              echo "app_dir=harness/apps/suite04d-vt_jpn/Shard04DVtJpn" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DVtJpn" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-winsock)
+              echo "app_dir=harness/apps/suite04d-winsock/Shard04DWinsock" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DWinsock" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-ws2)
+              echo "app_dir=harness/apps/suite04d-ws2/Shard04DWs2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DWs2" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-wspm)
+              echo "app_dir=harness/apps/suite04d-wspm/Shard04DWspm" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DWspm" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-xmdfviewerdll)
+              echo "app_dir=harness/apps/suite04d-xmdfviewerdll/Shard04DXmdfviewerdll" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DXmdfviewerdll" >> "$GITHUB_OUTPUT" ;;
+            shard-04d-zlib)
+              echo "app_dir=harness/apps/suite04d-zlib/Shard04DZlib" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard04DZlib" >> "$GITHUB_OUTPUT" ;;
             *)
               echo "unknown package: ${{ matrix.package }}"; exit 1 ;;
           esac
