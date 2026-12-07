@@ -45,6 +45,11 @@ name: wince-qemu-suite
 #   published or downloaded here (test apps are built locally).
 # - QEMU runs with snapshot=on, NEVER on an original image.
 # - fail-fast is false: one wedged package must not cancel the rest.
+# - The package filter lives in a `setup` job that emits the matrix
+#   as JSON: a job-level `if` CANNOT reference the `matrix` context
+#   (it is evaluated before the matrix is expanded -- GitHub rejects
+#   the workflow with "Unrecognized named-value: 'matrix'"), so the
+#   filter must be a dynamic matrix instead of a job condition.
 
 on:
   workflow_dispatch:
@@ -69,31 +74,45 @@ permissions:
   contents: read
 
 jobs:
+  setup:
+    # Compute the matrix from the `packages` input (comma-separated
+    # names, or `all`).  Unknown names fail this job fast, before
+    # any runner boots QEMU.
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - name: Compute matrix
+        id: set-matrix
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          all_pkgs = ["shard-01a", "shard-01b", "test11s37", "test2",
+                      "test4", "test5", "test6", "test6b", "test7",
+                      "test8", "test9", "test11a", "test11b", "test12b",
+                      "test13b", "test14b", "test2dll"]
+          want = os.environ.get("PACKAGES", "all").strip()
+          if want == "all" or not want:
+              sel = all_pkgs
+          else:
+              sel = [p.strip() for p in want.split(",") if p.strip()]
+              unknown = [p for p in sel if p not in all_pkgs]
+              if unknown:
+                  raise SystemExit(f"unknown package(s): {unknown}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("matrix=" + json.dumps({"package": sel}) + "\n")
+          print("matrix packages:", sel)
+          EOF
+
   qemu-suite:
-    if: ${{ inputs.packages == 'all' || contains(format(',{0},', inputs.packages), format(',{0},', matrix.package)) }}
+    needs: setup
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      matrix:
-        package:
-          - shard-01a
-          - shard-01b
-          - test11s37
-          - test2
-          - test4
-          - test5
-          - test6
-          - test6b
-          - test7
-          - test8
-          - test9
-          - test11a
-          - test11b
-          - test12b
-          - test13b
-          - test14b
-          - test2dll
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
     env:
       EMMC_SHA: 4832a4eb34e76e4ee345580ffabd229610806d00f31d81349b7a14ba75210f23
     steps:
