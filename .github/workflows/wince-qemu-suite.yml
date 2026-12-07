@@ -97,7 +97,7 @@ jobs:
         run: |
           python3 - <<'EOF'
           import json, os
-                    all_pkgs = [
+          all_pkgs = [
                       "shard-01a", "shard-01b", "shard-01b1", "shard-01b2",
                       "shard-01b3", "shard-03a-acfb_papps", "shard-03a-ceddk", "shard-03a-ceshell",
                       "shard-03a-commctrl", "shard-03a-commdlg", "shard-03a-copydll", "shard-03a-coredll-1",
