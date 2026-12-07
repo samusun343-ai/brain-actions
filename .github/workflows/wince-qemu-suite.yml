@@ -1,0 +1,264 @@
+name: wince-qemu-suite
+
+# Run the WinCE QEMU test SUITE on GitHub-hosted runners, one matrix job
+# per app package.  The harness + test-app packages live in
+# samusun343-ai/wince-qemu-tests; this workflow only defines the
+# runner steps.  It is a copy of the proven wince-qemu-test.yml job
+# pattern (disk cleanup -> apt mtools -> checkout harness -> fetch
+# QEMU -> eMMC via cache + GH_PAT fallback -> build sd.img -> run ->
+# upload results artifact), with a matrix over packages instead of a
+# single `test` input.  wince-qemu-test.yml is untouched; the
+# kittest/test12 path stays exactly as it is.
+#
+# Dispatch (Actions -> wince-qemu-suite -> Run workflow) with:
+#   packages:    comma-separated package names, or `all` (default)
+#                for the whole matrix.  A single-package dispatch
+#                runs one matrix entry (re-runs, and shard-01 first).
+#   timeout_min: boot timeout in minutes (default 120; shard-01
+#                jobs should use 60 -- 32 quick calls).
+#   tag:         run label (default: auto timestamp); the package
+#                name is appended, so each job's results land in its
+#                own subdirectory.
+#
+# Matrix (17 entries -- the apps actually committed to
+# samusun343-ai/wince-qemu-tests; see work/runner-suite/design.md
+# section 7 for the full 21-entry plan and why these differ):
+#   shard-01a, shard-01b (generated 0-arg sweep, T01)
+#   test11s37 (NEW: S37 safe batch extracted from test11.c)
+#   test2, test4, test5, test6, test6b, test7, test8, test9,
+#   test11a, test11b, test12b, test13b, test14b, test2dll
+#   (shard-02 regression ports)
+# NOT in this matrix, by design:
+#   kittest, test12 (already dispatched by wince-qemu-test.yml)
+#   test3 (static 6-DLL .idata wedged the CE import resolver at
+#     load; its S9-S15 scenarios are exactly test5's, which IS here)
+#   test5b/c/d (not distinct apps -- re-runs of one Test5 binary)
+#   test10/13/14 (local-only, EDDIR/css0 throughout)
+#   test15 (redundant with Test11S37)
+#
+# Notes (same as wince-qemu-test.yml):
+# - Standard runner is 4 vCPU / 16 GB RAM; 14 GB free disk is the
+#   GUARANTEE -- the first step deletes the unused preinstalled
+#   tools (Android SDK ~12 GB, dotnet, ghcup, CodeQL).
+# - The eMMC (6.6 GB) comes from the public wince-imgs release;
+#   QEMU from the public qemu repo's CI.  No kit files are ever
+#   published or downloaded here (test apps are built locally).
+# - QEMU runs with snapshot=on, NEVER on an original image.
+# - fail-fast is false: one wedged package must not cancel the rest.
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: 'Packages to run (comma-separated) or all'
+        required: false
+        default: 'all'
+        type: string
+      timeout_min:
+        description: 'Boot timeout in minutes'
+        required: false
+        default: '120'
+        type: string
+      tag:
+        description: 'Run label (default: auto timestamp)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  qemu-suite:
+    if: ${{ inputs.packages == 'all' || contains(format(',{0},', inputs.packages), format(',{0},', matrix.package)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - shard-01a
+          - shard-01b
+          - test11s37
+          - test2
+          - test4
+          - test5
+          - test6
+          - test6b
+          - test7
+          - test8
+          - test9
+          - test11a
+          - test11b
+          - test12b
+          - test13b
+          - test14b
+          - test2dll
+    env:
+      EMMC_SHA: 4832a4eb34e76e4ee345580ffabd229610806d00f31d81349b7a14ba75210f23
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet \
+            /usr/local/.ghcup /opt/ghc /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          sudo apt-get clean || true
+          df -h /
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mtools python3
+
+      - name: Checkout harness repo
+        uses: actions/checkout@v4
+        with:
+          repository: samusun343-ai/wince-qemu-tests
+          path: harness
+
+      - name: Select test package
+        id: select
+        run: |
+          case "${{ matrix.package }}" in
+            shard-01a)
+              echo "app_dir=harness/apps/suite01a/Shard01A" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard01A" >> "$GITHUB_OUTPUT" ;;
+            shard-01b)
+              echo "app_dir=harness/apps/suite01b/Shard01B" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard01B" >> "$GITHUB_OUTPUT" ;;
+            test11s37)
+              echo "app_dir=harness/apps/test11s37/Test11S37" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test11S37" >> "$GITHUB_OUTPUT" ;;
+            test2)
+              echo "app_dir=harness/apps/test2/Test2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test2" >> "$GITHUB_OUTPUT" ;;
+            test4)
+              echo "app_dir=harness/apps/test4/Test4" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test4" >> "$GITHUB_OUTPUT" ;;
+            test5)
+              echo "app_dir=harness/apps/test5/Test5" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test5" >> "$GITHUB_OUTPUT" ;;
+            test6)
+              echo "app_dir=harness/apps/test6/Test6" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test6" >> "$GITHUB_OUTPUT" ;;
+            test6b)
+              echo "app_dir=harness/apps/test6b/Test6B" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test6B" >> "$GITHUB_OUTPUT" ;;
+            test7)
+              echo "app_dir=harness/apps/test7/Test7" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test7" >> "$GITHUB_OUTPUT" ;;
+            test8)
+              echo "app_dir=harness/apps/test8/Test8" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test8" >> "$GITHUB_OUTPUT" ;;
+            test9)
+              echo "app_dir=harness/apps/test9/Test9" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test9" >> "$GITHUB_OUTPUT" ;;
+            test11a)
+              echo "app_dir=harness/apps/test11a/Test11A" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test11A" >> "$GITHUB_OUTPUT" ;;
+            test11b)
+              echo "app_dir=harness/apps/test11b/Test11B" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test11B" >> "$GITHUB_OUTPUT" ;;
+            test12b)
+              echo "app_dir=harness/apps/test12b/Test12B" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test12B" >> "$GITHUB_OUTPUT" ;;
+            test13b)
+              echo "app_dir=harness/apps/test13b/Test13B" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test13B" >> "$GITHUB_OUTPUT" ;;
+            test14b)
+              echo "app_dir=harness/apps/test14b/Test14B" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test14B" >> "$GITHUB_OUTPUT" ;;
+            test2dll)
+              echo "app_dir=harness/apps/test2dll/Test2Dll" >> "$GITHUB_OUTPUT"
+              echo "app_name=Test2Dll" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "unknown package: ${{ matrix.package }}"; exit 1 ;;
+          esac
+
+      - name: Set tag
+        id: tag
+        run: |
+          if [ -z "${{ inputs.tag }}" ]; then
+            echo "tag=$(date -u +%Y%m%d-%H%M%S)-${{ matrix.package }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ inputs.tag }}-${{ matrix.package }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch QEMU (CI artifact)
+        id: fetch-qemu
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 harness/harness/fetch_qemu.py \
+            --out qemu/qemu-system-arm
+
+      - name: Build QEMU from source (fallback)
+        if: steps.fetch-qemu.outcome == 'failure'
+        run: |
+          sudo apt-get install -y -qq build-essential ninja-build \
+            pkg-config libglib2.0-dev libpixman-1-dev libsdl2-dev \
+            python3 python3-venv meson
+          git clone --depth 1 --branch brain \
+            https://github.com/samusun343-ai/qemu.git qemu-src
+          mkdir qemu-src/build && cd qemu-src/build
+          ../configure --target-list=arm-softmmu --enable-sdl \
+            --disable-werror --disable-docs --disable-guest-agent \
+            --disable-slirp
+          make -j"$(nproc)"
+          ls -la qemu-system-arm
+          echo "QEMU_BIN=$PWD/qemu-system-arm" >> "$GITHUB_ENV"
+
+      - name: Restore eMMC cache
+        id: restore-emmc
+        uses: actions/cache/restore@v4
+        with:
+          path: emmc.img
+          key: emmc-${{ env.EMMC_SHA }}
+
+      - name: Fetch eMMC
+        # wince-imgs is PRIVATE: the workflow's own GITHUB_TOKEN
+        # cannot read another private repo.  GH_PAT is a
+        # repository secret in brain-actions holding a PAT with
+        # read access to samusun343-ai/wince-imgs.  Without it the
+        # release lookup 404s (see harness/harness/fetch_emmc.py).
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          python3 harness/harness/fetch_emmc.py \
+            --out emmc.img --sha "${{ env.EMMC_SHA }}"
+
+      - name: Save eMMC cache
+        if: steps.restore-emmc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: emmc.img
+          key: emmc-${{ env.EMMC_SHA }}
+
+      - name: Build sd.img
+        run: |
+          python3 harness/harness/make_sdimg.py \
+            --app-dir "${{ steps.select.outputs.app_dir }}" \
+            --out sd.img
+
+      - name: Run QEMU test
+        run: |
+          python3 harness/harness/run_boot.py sd.img \
+            --qemu "$QEMU_BIN" \
+            --emmc emmc.img \
+            --nav harness/harness/qemu-nav-v7.json \
+            --workdir work \
+            --app "${{ steps.select.outputs.app_name }}" \
+            --timeout-min "${{ inputs.timeout_min }}" \
+            --tag "${{ steps.tag.outputs.tag }}"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-results-suite-${{ matrix.package }}-${{ github.run_id }}
+          path: |
+            work/results/
+            work/logs/
+            work/shots/*/shot-*-final.ppm
+          if-no-files-found: warn
+          retention-days: 30
