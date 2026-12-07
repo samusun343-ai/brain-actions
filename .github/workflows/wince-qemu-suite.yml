@@ -49,6 +49,10 @@ name: wince-qemu-suite
 #   published or downloaded here (test apps are built locally).
 # - QEMU runs with snapshot=on, NEVER on an original image.
 # - fail-fast is false: one wedged package must not cancel the rest.
+# - The Select step is partitioned into 3 case steps + a merge
+#   (base / shard-04a+b / shard-04c+d): a single Select run block
+#   with 222 arms is 43 KB, over GitHub's 21,000-char expression
+#   limit (dispatch fails HTTP 422).  Each partition is ~15 KB.
 # - The package filter lives in a `setup` job that emits the matrix
 #   as JSON: a job-level `if` CANNOT reference the `matrix` context
 #   (it is evaluated before the matrix is expanded -- GitHub rejects
@@ -192,8 +196,8 @@ jobs:
           repository: samusun343-ai/wince-qemu-tests
           path: harness
 
-      - name: Select test package
-        id: select
+      - name: Select test package (base)
+        id: sel_base
         run: |
           case "${{ matrix.package }}" in
             shard-01a)
@@ -433,6 +437,13 @@ jobs:
             shard-03c-zlib)
               echo "app_dir=harness/apps/suite03c-zlib/Shard03CZlib" >> "$GITHUB_OUTPUT"
               echo "app_name=Shard03CZlib" >> "$GITHUB_OUTPUT" ;;
+            *)
+              ;;
+          esac
+      - name: Select test package (shard-04a/b)
+        id: sel_04ab
+        run: |
+          case "${{ matrix.package }}" in
             shard-04a-acfb_papps)
               echo "app_dir=harness/apps/suite04a-acfb_papps/Shard04AAcfbPapps" >> "$GITHUB_OUTPUT"
               echo "app_name=Shard04AAcfbPapps" >> "$GITHUB_OUTPUT" ;;
@@ -652,6 +663,13 @@ jobs:
             shard-04b-zlib)
               echo "app_dir=harness/apps/suite04b-zlib/Shard04BZlib" >> "$GITHUB_OUTPUT"
               echo "app_name=Shard04BZlib" >> "$GITHUB_OUTPUT" ;;
+            *)
+              ;;
+          esac
+      - name: Select test package (shard-04c/d)
+        id: sel_04cd
+        run: |
+          case "${{ matrix.package }}" in
             shard-04c-acfb_papps)
               echo "app_dir=harness/apps/suite04c-acfb_papps/Shard04CAcfbPapps" >> "$GITHUB_OUTPUT"
               echo "app_name=Shard04CAcfbPapps" >> "$GITHUB_OUTPUT" ;;
@@ -863,8 +881,16 @@ jobs:
               echo "app_dir=harness/apps/suite04d-zlib/Shard04DZlib" >> "$GITHUB_OUTPUT"
               echo "app_name=Shard04DZlib" >> "$GITHUB_OUTPUT" ;;
             *)
-              echo "unknown package: ${{ matrix.package }}"; exit 1 ;;
+              ;;
           esac
+      - name: Select test package (merge)
+        id: select
+        run: |
+          app_dir="${{ steps.sel_base.outputs.app_dir }}${{ steps.sel_04ab.outputs.app_dir }}${{ steps.sel_04cd.outputs.app_dir }}"
+          app_name="${{ steps.sel_base.outputs.app_name }}${{ steps.sel_04ab.outputs.app_name }}${{ steps.sel_04cd.outputs.app_name }}"
+          if [ -z "$app_dir" ]; then echo "unknown package: ${{ matrix.package }}"; exit 1; fi
+          echo "app_dir=$app_dir" >> "$GITHUB_OUTPUT"
+          echo "app_name=$app_name" >> "$GITHUB_OUTPUT"
 
       - name: Set tag
         id: tag
