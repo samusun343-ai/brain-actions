@@ -20,10 +20,12 @@ name: wince-qemu-suite
 #                name is appended, so each job's results land in its
 #                own subdirectory.
 #
-# Matrix (17 entries -- the apps actually committed to
+# Matrix (17 + 3 + 59 = 79 entries -- the apps actually committed to
 # samusun343-ai/wince-qemu-tests; see work/runner-suite/design.md
 # section 7 for the full 21-entry plan and why these differ):
 #   shard-01a, shard-01b (generated 0-arg sweep, T01)
+#   shard-01b1/01b2/01b3 (one-call-per-boot split of shard-01b, T01)
+#   shard-03a (25), shard-03b (10), shard-03c (24) (1-arg sweep, T03)
 #   test11s37 (NEW: S37 safe batch extracted from test11.c)
 #   test2, test4, test5, test6, test6b, test7, test8, test9,
 #   test11a, test11b, test12b, test13b, test14b, test2dll
@@ -89,9 +91,26 @@ jobs:
         run: |
           python3 - <<'EOF'
           import json, os
-          all_pkgs = ["shard-01a", "shard-01b", "test11s37", "test2",
-                      "test4", "test5", "test6", "test6b", "test7",
-                      "test8", "test9", "test11a", "test11b", "test12b",
+          all_pkgs = [
+                      "shard-01a", "shard-01b", "shard-01b1", "shard-01b2",
+                      "shard-01b3", "shard-03a-acfb_papps", "shard-03a-ceddk", "shard-03a-ceshell",
+                      "shard-03a-commctrl", "shard-03a-commdlg", "shard-03a-copydll", "shard-03a-coredll-1",
+                      "shard-03a-coredll-2", "shard-03a-edfilejpn", "shard-03a-edwdif", "shard-03a-edwopt",
+                      "shard-03a-hwrnb_predict", "shard-03a-ieceext", "shard-03a-ole32", "shard-03a-oleaut32",
+                      "shard-03a-sharplib", "shard-03a-shcore", "shard-03a-shlwapi", "shard-03a-timesvc",
+                      "shard-03a-uspce", "shard-03a-vt_chi", "shard-03a-vt_eng", "shard-03a-vt_jpn",
+                      "shard-03a-winsock", "shard-03a-ws2", "shard-03b-ceddk", "shard-03b-commctrl",
+                      "shard-03b-coredll", "shard-03b-sharplib", "shard-03b-shellcelog", "shard-03b-toolhelp",
+                      "shard-03b-vt_chi", "shard-03b-vt_eng", "shard-03b-vt_jpn", "shard-03b-ws2",
+                      "shard-03c-acfb_papps", "shard-03c-advbacklight", "shard-03c-ceddk", "shard-03c-ceshell",
+                      "shard-03c-coredll-1", "shard-03c-coredll-2", "shard-03c-coredll-3", "shard-03c-dbapi2ed",
+                      "shard-03c-edfilejpn", "shard-03c-edwsta", "shard-03c-hwr_predict", "shard-03c-ieceext",
+                      "shard-03c-notify", "shard-03c-ole32", "shard-03c-sharplib-1", "shard-03c-sharplib-2",
+                      "shard-03c-sharplib-3", "shard-03c-shellcelog", "shard-03c-vt_chi", "shard-03c-vt_eng",
+                      "shard-03c-vt_jpn", "shard-03c-ws2", "shard-03c-xmdfviewerdll", "shard-03c-zlib",
+                      "test11s37", "test2", "test4", "test5",
+                      "test6", "test6b", "test7", "test8",
+                      "test9", "test11a", "test11b", "test12b",
                       "test13b", "test14b", "test2dll"]
           want = os.environ.get("PACKAGES", "all").strip()
           if want == "all" or not want:
@@ -190,6 +209,192 @@ jobs:
             test2dll)
               echo "app_dir=harness/apps/test2dll/Test2Dll" >> "$GITHUB_OUTPUT"
               echo "app_name=Test2Dll" >> "$GITHUB_OUTPUT" ;;
+            shard-01b1)
+              echo "app_dir=harness/apps/suite01b1/Shard01B1" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard01B1" >> "$GITHUB_OUTPUT" ;;
+            shard-01b2)
+              echo "app_dir=harness/apps/suite01b2/Shard01B2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard01B2" >> "$GITHUB_OUTPUT" ;;
+            shard-01b3)
+              echo "app_dir=harness/apps/suite01b3/Shard01B3" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard01B3" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-acfb_papps)
+              echo "app_dir=harness/apps/suite03a-acfb_papps/Shard03AAcfbPapps" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AAcfbPapps" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-ceddk)
+              echo "app_dir=harness/apps/suite03a-ceddk/Shard03ACeddk" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03ACeddk" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-ceshell)
+              echo "app_dir=harness/apps/suite03a-ceshell/Shard03ACeshell" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03ACeshell" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-commctrl)
+              echo "app_dir=harness/apps/suite03a-commctrl/Shard03ACommctrl" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03ACommctrl" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-commdlg)
+              echo "app_dir=harness/apps/suite03a-commdlg/Shard03ACommdlg" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03ACommdlg" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-copydll)
+              echo "app_dir=harness/apps/suite03a-copydll/Shard03ACopydll" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03ACopydll" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-coredll-1)
+              echo "app_dir=harness/apps/suite03a-coredll-1/Shard03ACoredll1" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03ACoredll1" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-coredll-2)
+              echo "app_dir=harness/apps/suite03a-coredll-2/Shard03ACoredll2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03ACoredll2" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-edfilejpn)
+              echo "app_dir=harness/apps/suite03a-edfilejpn/Shard03AEdfilejpn" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AEdfilejpn" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-edwdif)
+              echo "app_dir=harness/apps/suite03a-edwdif/Shard03AEdwdif" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AEdwdif" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-edwopt)
+              echo "app_dir=harness/apps/suite03a-edwopt/Shard03AEdwopt" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AEdwopt" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-hwrnb_predict)
+              echo "app_dir=harness/apps/suite03a-hwrnb_predict/Shard03AHwrnbPredict" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AHwrnbPredict" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-ieceext)
+              echo "app_dir=harness/apps/suite03a-ieceext/Shard03AIeceext" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AIeceext" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-ole32)
+              echo "app_dir=harness/apps/suite03a-ole32/Shard03AOle32" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AOle32" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-oleaut32)
+              echo "app_dir=harness/apps/suite03a-oleaut32/Shard03AOleaut32" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AOleaut32" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-sharplib)
+              echo "app_dir=harness/apps/suite03a-sharplib/Shard03ASharplib" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03ASharplib" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-shcore)
+              echo "app_dir=harness/apps/suite03a-shcore/Shard03AShcore" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AShcore" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-shlwapi)
+              echo "app_dir=harness/apps/suite03a-shlwapi/Shard03AShlwapi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AShlwapi" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-timesvc)
+              echo "app_dir=harness/apps/suite03a-timesvc/Shard03ATimesvc" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03ATimesvc" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-uspce)
+              echo "app_dir=harness/apps/suite03a-uspce/Shard03AUspce" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AUspce" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-vt_chi)
+              echo "app_dir=harness/apps/suite03a-vt_chi/Shard03AVtChi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AVtChi" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-vt_eng)
+              echo "app_dir=harness/apps/suite03a-vt_eng/Shard03AVtEng" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AVtEng" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-vt_jpn)
+              echo "app_dir=harness/apps/suite03a-vt_jpn/Shard03AVtJpn" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AVtJpn" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-winsock)
+              echo "app_dir=harness/apps/suite03a-winsock/Shard03AWinsock" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AWinsock" >> "$GITHUB_OUTPUT" ;;
+            shard-03a-ws2)
+              echo "app_dir=harness/apps/suite03a-ws2/Shard03AWs2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03AWs2" >> "$GITHUB_OUTPUT" ;;
+            shard-03b-ceddk)
+              echo "app_dir=harness/apps/suite03b-ceddk/Shard03BCeddk" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03BCeddk" >> "$GITHUB_OUTPUT" ;;
+            shard-03b-commctrl)
+              echo "app_dir=harness/apps/suite03b-commctrl/Shard03BCommctrl" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03BCommctrl" >> "$GITHUB_OUTPUT" ;;
+            shard-03b-coredll)
+              echo "app_dir=harness/apps/suite03b-coredll/Shard03BCoredll" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03BCoredll" >> "$GITHUB_OUTPUT" ;;
+            shard-03b-sharplib)
+              echo "app_dir=harness/apps/suite03b-sharplib/Shard03BSharplib" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03BSharplib" >> "$GITHUB_OUTPUT" ;;
+            shard-03b-shellcelog)
+              echo "app_dir=harness/apps/suite03b-shellcelog/Shard03BShellcelog" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03BShellcelog" >> "$GITHUB_OUTPUT" ;;
+            shard-03b-toolhelp)
+              echo "app_dir=harness/apps/suite03b-toolhelp/Shard03BToolhelp" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03BToolhelp" >> "$GITHUB_OUTPUT" ;;
+            shard-03b-vt_chi)
+              echo "app_dir=harness/apps/suite03b-vt_chi/Shard03BVtChi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03BVtChi" >> "$GITHUB_OUTPUT" ;;
+            shard-03b-vt_eng)
+              echo "app_dir=harness/apps/suite03b-vt_eng/Shard03BVtEng" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03BVtEng" >> "$GITHUB_OUTPUT" ;;
+            shard-03b-vt_jpn)
+              echo "app_dir=harness/apps/suite03b-vt_jpn/Shard03BVtJpn" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03BVtJpn" >> "$GITHUB_OUTPUT" ;;
+            shard-03b-ws2)
+              echo "app_dir=harness/apps/suite03b-ws2/Shard03BWs2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03BWs2" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-acfb_papps)
+              echo "app_dir=harness/apps/suite03c-acfb_papps/Shard03CAcfbPapps" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CAcfbPapps" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-advbacklight)
+              echo "app_dir=harness/apps/suite03c-advbacklight/Shard03CAdvbacklight" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CAdvbacklight" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-ceddk)
+              echo "app_dir=harness/apps/suite03c-ceddk/Shard03CCeddk" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CCeddk" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-ceshell)
+              echo "app_dir=harness/apps/suite03c-ceshell/Shard03CCeshell" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CCeshell" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-coredll-1)
+              echo "app_dir=harness/apps/suite03c-coredll-1/Shard03CCoredll1" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CCoredll1" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-coredll-2)
+              echo "app_dir=harness/apps/suite03c-coredll-2/Shard03CCoredll2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CCoredll2" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-coredll-3)
+              echo "app_dir=harness/apps/suite03c-coredll-3/Shard03CCoredll3" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CCoredll3" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-dbapi2ed)
+              echo "app_dir=harness/apps/suite03c-dbapi2ed/Shard03CDbapi2ed" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CDbapi2ed" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-edfilejpn)
+              echo "app_dir=harness/apps/suite03c-edfilejpn/Shard03CEdfilejpn" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CEdfilejpn" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-edwsta)
+              echo "app_dir=harness/apps/suite03c-edwsta/Shard03CEdwsta" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CEdwsta" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-hwr_predict)
+              echo "app_dir=harness/apps/suite03c-hwr_predict/Shard03CHwrPredict" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CHwrPredict" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-ieceext)
+              echo "app_dir=harness/apps/suite03c-ieceext/Shard03CIeceext" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CIeceext" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-notify)
+              echo "app_dir=harness/apps/suite03c-notify/Shard03CNotify" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CNotify" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-ole32)
+              echo "app_dir=harness/apps/suite03c-ole32/Shard03COle32" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03COle32" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-sharplib-1)
+              echo "app_dir=harness/apps/suite03c-sharplib-1/Shard03CSharplib1" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CSharplib1" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-sharplib-2)
+              echo "app_dir=harness/apps/suite03c-sharplib-2/Shard03CSharplib2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CSharplib2" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-sharplib-3)
+              echo "app_dir=harness/apps/suite03c-sharplib-3/Shard03CSharplib3" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CSharplib3" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-shellcelog)
+              echo "app_dir=harness/apps/suite03c-shellcelog/Shard03CShellcelog" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CShellcelog" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-vt_chi)
+              echo "app_dir=harness/apps/suite03c-vt_chi/Shard03CVtChi" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CVtChi" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-vt_eng)
+              echo "app_dir=harness/apps/suite03c-vt_eng/Shard03CVtEng" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CVtEng" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-vt_jpn)
+              echo "app_dir=harness/apps/suite03c-vt_jpn/Shard03CVtJpn" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CVtJpn" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-ws2)
+              echo "app_dir=harness/apps/suite03c-ws2/Shard03CWs2" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CWs2" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-xmdfviewerdll)
+              echo "app_dir=harness/apps/suite03c-xmdfviewerdll/Shard03CXmdfviewerdll" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CXmdfviewerdll" >> "$GITHUB_OUTPUT" ;;
+            shard-03c-zlib)
+              echo "app_dir=harness/apps/suite03c-zlib/Shard03CZlib" >> "$GITHUB_OUTPUT"
+              echo "app_name=Shard03CZlib" >> "$GITHUB_OUTPUT" ;;
             *)
               echo "unknown package: ${{ matrix.package }}"; exit 1 ;;
           esac
