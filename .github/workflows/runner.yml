@@ -14,6 +14,7 @@ jobs:
           mkdir -p ~/.ssh
           cat > ~/.ssh/authorized_keys <<'EOF'
           ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJnMisOT/M1a28Ld2JWdqrft685Kr0G6KfZWEO84f1Em hatch
+          ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID5v7+ekLquA5F3pH7rWi3dZtSZlHpSob42I/L+bpyN1 hatch
           EOF
           chmod 700 ~/.ssh
           chmod 600 ~/.ssh/authorized_keys
