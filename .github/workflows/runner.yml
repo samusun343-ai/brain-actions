@@ -38,42 +38,92 @@ jobs:
           case "$BANNER" in SSH-*) echo "sshd OK";; *) echo "sshd FAILED"; sudo /usr/sbin/sshd -t || true; exit 1;; esac
 
       - name: Open TCP tunnel (bore) as a systemd unit and self-test end to end
+        id: bore
+        continue-on-error: true
         run: |
           set -e
-          BORE_URL=$(curl -s https://api.github.com/repos/ekzhang/bore/releases/latest | grep -o 'https://[^"]*x86_64-unknown-linux-musl\.tar\.gz' | head -1)
+          BORE_URL=$(curl -s https://api.github.com/repos/ekzhang/bore/releases/latest | grep -o 'https://[^\"]*x86_64-unknown-linux-musl\\.tar\\.gz' | head -1)
           echo "bore asset: $BORE_URL"
           curl -sL "$BORE_URL" | tar -xz -C /tmp bore
           chmod +x /tmp/bore
-          sudo systemd-run --unit=bore-tunnel --collect /bin/bash -c '/tmp/bore local 2222 --to bore.pub > /tmp/bore.log 2>&1'
-          EP=""
+          for attempt in 1 2 3; do
+            echo "=== bore attempt $attempt ==="
+            sudo systemctl stop bore-tunnel 2>/dev/null || true
+            rm -f /tmp/bore.log
+            sudo systemd-run --unit=bore-tunnel --collect /bin/bash -c '/tmp/bore local 2222 --to bore.pub > /tmp/bore.log 2>&1'
+            EP=""
+            for i in $(seq 1 30); do
+              # Only the listening line carries a real endpoint. Error lines also
+              # mention bore.pub:7835, so never match them.
+              EP=$(grep -i 'listen' /tmp/bore.log 2>/dev/null | grep -o 'bore\.pub:[0-9]*' | head -1 || true)
+              [ -n "$EP" ] && break
+              sleep 2
+            done
+            if [ -z "$EP" ]; then
+              echo "bore attempt $attempt: no endpoint detected"
+              cat /tmp/bore.log 2>/dev/null || true
+              sleep 5
+              continue
+            fi
+            BPORT=${EP#bore.pub:}
+            BANNER=""
+            for i in $(seq 1 10); do
+              BANNER=$(timeout 3 bash -c "exec 3<>/dev/tcp/bore.pub/$BPORT; head -c 12 <&3" 2>/dev/null || true)
+              echo "e2e banner probe $i: $BANNER"
+              case "$BANNER" in SSH-*) break;; esac
+              sleep 3
+            done
+            case "$BANNER" in
+              SSH-*)
+                echo "tunnel e2e OK"
+                echo "SSH_ENDPOINT=$EP"
+                echo "::notice title=SSH_ENDPOINT::$EP"
+                {
+                  echo "### SSH endpoint (bore)"
+                  echo "$EP"
+                } >> "$GITHUB_STEP_SUMMARY"
+                echo "$EP" > session.txt
+                echo "--- runner specs ---"
+                nproc
+                free -m
+                df -h / | tail -1
+                exit 0
+                ;;
+              *)
+                echo "bore attempt $attempt: e2e probe FAILED"
+                cat /tmp/bore.log 2>/dev/null || true
+                sleep 5
+                ;;
+            esac
+          done
+          echo "bore FAILED after 3 attempts"
+          exit 1
+
+      - name: Fallback tunnel (tmate)
+        id: tmate
+        if: steps.bore.outcome == 'failure'
+        run: |
+          set -e
+          echo "bore failed, falling back to tmate"
+          sudo apt-get update -qq && sudo apt-get install -y -qq tmate >/dev/null
+          tmate -S /tmp/tmate.sock new-session -d
+          SSH_CMD=""
           for i in $(seq 1 30); do
-            EP=$(grep -o 'bore\.pub:[0-9]*' /tmp/bore.log 2>/dev/null | head -1 || true)
-            [ -n "$EP" ] && break
+            SSH_CMD=$(tmate -S /tmp/tmate.sock display -p '#{tmate_ssh}' 2>/dev/null || true)
+            [ -n "$SSH_CMD" ] && break
             sleep 2
           done
-          [ -n "$EP" ] || { echo "tunnel FAILED"; cat /tmp/bore.log; exit 1; }
-          BPORT=${EP#bore.pub:}
-          BANNER=""
-          for i in $(seq 1 20); do
-            BANNER=$(timeout 3 bash -c "exec 3<>/dev/tcp/bore.pub/$BPORT; head -c 12 <&3" 2>/dev/null || true)
-            echo "e2e banner probe $i: $BANNER"
-            case "$BANNER" in SSH-*) break;; esac
-            sleep 3
-          done
-          case "$BANNER" in SSH-*) echo "tunnel e2e OK";; *) echo "tunnel e2e FAILED"; cat /tmp/bore.log; exit 1;; esac
-          echo "SSH_ENDPOINT=$EP"
-          echo "::notice title=SSH_ENDPOINT::$EP"
+          [ -n "$SSH_CMD" ] || { echo "tmate FAILED"; exit 1; }
+          echo "tmate endpoint: $SSH_CMD"
+          echo "::notice title=SSH_ENDPOINT::$SSH_CMD"
           {
-            echo "### SSH endpoint"
-            echo "$EP"
+            echo "### SSH endpoint (tmate)"
+            echo "$SSH_CMD"
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "$EP" > session.txt
-          echo "--- runner specs ---"
-          nproc
-          free -m
-          df -h / | tail -1
+          echo "$SSH_CMD" > session.txt
 
       - name: Publish session endpoint as artifact
+        if: steps.bore.outcome == 'success' || steps.tmate.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: session
@@ -81,5 +131,12 @@ jobs:
           retention-days: 1
 
       - name: Keep alive until timeout
+        if: steps.bore.outcome == 'success' || steps.tmate.outcome == 'success'
         run: |
           while true; do echo "alive $(date -u +%FT%TZ)"; sleep 300; done
+
+      - name: Fail if no tunnel
+        if: steps.bore.outcome == 'failure' && steps.tmate.outcome != 'success'
+        run: |
+          echo "no tunnel established (bore and tmate both failed)"
+          exit 1
