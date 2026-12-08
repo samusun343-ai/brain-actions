@@ -133,7 +133,9 @@ jobs:
           echo "bore and tmate failed, falling back to cloudflared (outbound 443)"
           curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
           sudo dpkg -i /tmp/cloudflared.deb || sudo apt-get install -y -f -qq >/dev/null
-          nohup cloudflared tunnel --url tcp://localhost:2222 > /tmp/cloudflared.log 2>&1 &
+          # Run as a systemd unit so it survives the end of this step
+          # (a plain nohup background job is killed with the step).
+          sudo systemd-run --unit=cloudflared-tunnel --collect /bin/bash -c 'cloudflared tunnel --url tcp://localhost:2222 > /tmp/cloudflared.log 2>&1'
           CF_URL=""
           for i in $(seq 1 60); do
             CF_URL=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /tmp/cloudflared.log 2>/dev/null | head -1 || true)
