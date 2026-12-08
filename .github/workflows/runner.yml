@@ -51,7 +51,7 @@ jobs:
           for attempt in 1 2 3; do
             echo "=== bore attempt $attempt ==="
             sudo systemctl stop bore-tunnel 2>/dev/null || true
-            rm -f /tmp/bore.log
+            sudo rm -f /tmp/bore.log || true
             sudo systemd-run --unit=bore-tunnel --collect /bin/bash -c '/tmp/bore local 2222 --to bore.pub > /tmp/bore.log 2>&1'
             EP=""
             for i in $(seq 1 30); do
@@ -124,8 +124,33 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "$SSH_CMD" > session.txt
 
+      - name: Fallback tunnel (cloudflared quick tunnel)
+        id: cloudflared
+        if: steps.bore.outcome == 'failure' && steps.tmate.outcome != 'success'
+        run: |
+          set -e
+          echo "bore and tmate failed, falling back to cloudflared (outbound 443)"
+          curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb || sudo apt-get install -y -f -qq >/dev/null
+          nohup cloudflared tunnel --url tcp://localhost:2222 > /tmp/cloudflared.log 2>&1 &
+          CF_URL=""
+          for i in $(seq 1 60); do
+            CF_URL=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /tmp/cloudflared.log 2>/dev/null | head -1 || true)
+            [ -n "$CF_URL" ] && break
+            sleep 2
+          done
+          [ -n "$CF_URL" ] || { echo "cloudflared FAILED"; cat /tmp/cloudflared.log; exit 1; }
+          echo "cloudflared endpoint: $CF_URL"
+          echo "::notice title=SSH_ENDPOINT::$CF_URL"
+          {
+            echo "### SSH endpoint (cloudflared)"
+            echo "$CF_URL"
+            echo "Connect with: cloudflared access tcp --hostname ${CF_URL#https://} --url localhost:2222"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "cloudflared:$CF_URL" > session.txt
+
       - name: Publish session endpoint as artifact
-        if: steps.bore.outcome == 'success' || steps.tmate.outcome == 'success'
+        if: steps.bore.outcome == 'success' || steps.tmate.outcome == 'success' || steps.cloudflared.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: session
@@ -133,12 +158,12 @@ jobs:
           retention-days: 1
 
       - name: Keep alive until timeout
-        if: steps.bore.outcome == 'success' || steps.tmate.outcome == 'success'
+        if: steps.bore.outcome == 'success' || steps.tmate.outcome == 'success' || steps.cloudflared.outcome == 'success'
         run: |
           while true; do echo "alive $(date -u +%FT%TZ)"; sleep 300; done
 
       - name: Fail if no tunnel
-        if: steps.bore.outcome == 'failure' && steps.tmate.outcome != 'success'
+        if: steps.bore.outcome == 'failure' && steps.tmate.outcome != 'success' && steps.cloudflared.outcome != 'success'
         run: |
-          echo "no tunnel established (bore and tmate both failed)"
+          echo "no tunnel established (bore, tmate and cloudflared all failed)"
           exit 1
