@@ -104,6 +104,7 @@ jobs:
       - name: Fallback tunnel (tmate)
         id: tmate
         if: steps.bore.outcome == 'failure'
+        continue-on-error: true
         run: |
           set -e
           echo "bore failed, falling back to tmate"
