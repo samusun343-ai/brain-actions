@@ -1,0 +1,262 @@
+name: wince-qemu-long
+
+# Long continuous QEMU test run for WinCE.
+# One single job, up to 5.5 h (timeout-minutes: 330, under GitHub's
+# 6 h job limit). Setup runs ONCE; a loop driver then works through
+# a versioned queue file (packages + app mapping live in the queue,
+# NOT in this YAML — the 222-entry case statement in
+# wince-qemu-suite.yml is 43 KB and hits GitHub's 21,000-char
+# expression limit, so it must not be copied here).
+#
+# Dispatch (Actions -> wince-qemu-long -> Run workflow) with:
+#   queue_file:        path in wince-qemu-tests, e.g.
+#                      harness/queue/long-queue-r25.json
+#   queue_slice:       limit the run to a subset, e.g.
+#                      `shard-03a-coredll-1,shard-04b-oleaut32-1`
+#                      or `first:20`. Empty = whole queue.
+#   resume:            `auto` (latest checkpoint on the checkpoint
+#                      branch), `none` (fresh), or a checkpoint
+#                      branch ref / run id.
+#   budget_min:        driver time budget in minutes (default 300).
+#                      The driver stops dispatching new batches
+#                      25 min before this expires.
+#   timeout_min:       per-boot backstop for run_boot.py (default 120).
+#   wedge_min:         wedge kill threshold in minutes (default 10;
+#                      the standing user rule: stop the moment it wedges).
+#   tag:               run label (default: auto timestamp).
+#
+# Checkpointing: the driver pushes a checkpoint JSON to the
+# `long-runner-checkpoints` branch after EVERY batch (and a
+# heartbeat every 15 min). A killed run therefore loses at most
+# one batch. The next run starts from that checkpoint
+# (resume=auto) and never re-boots a finished package.
+# Final results + logs are uploaded as an artifact (if: always()).
+#
+# Concurrency: exactly ONE long run at a time. A second dispatch
+# waits (cancel-in-progress: false) so two runs never push to the
+# same checkpoint branch concurrently.
+#
+# Result format: unchanged. Per-batch RESULTS.TXT/STATUS.TXT are
+# collected under work/results/<tag>/ and appended (never edited)
+# to work/long-runner/results-<queue-id>-<run_id>.jsonl.
+# coverage.json is NEVER touched on the runner; the local tally
+# worker merges results.jsonl with the existing update_coverage
+# path. Valid-args-only rule applies; a wedged boot is killed by
+# run_boot.py (wedge-min) and the driver quarantines the package
+# instead of retrying it immediately.
+
+on:
+  workflow_dispatch:
+    inputs:
+      queue_file:
+        description: 'Queue JSON path in wince-qemu-tests'
+        required: false
+        default: 'harness/queue/long-queue-r25.json'
+        type: string
+      queue_slice:
+        description: 'Subset: comma-separated packages, first:N, or empty for all'
+        required: false
+        default: ''
+        type: string
+      resume:
+        description: 'auto | none | checkpoint ref/run id'
+        required: false
+        default: 'auto'
+        type: string
+      budget_min:
+        description: 'Driver time budget in minutes'
+        required: false
+        default: '300'
+        type: string
+      timeout_min:
+        description: 'Per-boot backstop in minutes (run_boot.py)'
+        required: false
+        default: '120'
+        type: string
+      wedge_min:
+        description: 'Wedge kill threshold in minutes'
+        required: false
+        default: '10'
+        type: string
+      tag:
+        description: 'Run label (default: auto timestamp)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write   # checkpoint branch push (verdicts/counts only; no kit, no eMMC, no PAT)
+  actions: read
+
+concurrency:
+  group: wince-qemu-long
+  cancel-in-progress: false
+
+jobs:
+  long-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      EMMC_SHA: 4832a4eb34e76e4ee345580ffabd229610806d00f31d81349b7a14ba75210f23
+      CHECKPOINT_BRANCH: long-runner-checkpoints
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet \
+            /usr/local/.ghcup /opt/ghc /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          sudo apt-get clean || true
+          df -h /
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mtools python3 git
+
+      - name: Checkout harness repo
+        uses: actions/checkout@v4
+        with:
+          repository: samusun343-ai/wince-qemu-tests
+          path: harness
+
+      - name: Set tag
+        id: tag
+        run: |
+          if [ -z "${{ inputs.tag }}" ]; then
+            echo "tag=long-$(date -u +%Y%m%d-%H%M%S)" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch QEMU (CI artifact)
+        id: fetch-qemu
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 harness/harness/fetch_qemu.py \
+            --out qemu/qemu-system-arm
+
+      - name: Build QEMU from source (fallback)
+        if: steps.fetch-qemu.outcome == 'failure'
+        run: |
+          sudo apt-get install -y -qq build-essential ninja-build \
+            pkg-config libglib2.0-dev libpixman-1-dev libsdl2-dev \
+            python3 python3-venv meson
+          git clone --depth 1 --branch brain \
+            https://github.com/samusun343-ai/qemu.git qemu-src
+          mkdir qemu-src/build && cd qemu-src/build
+          ../configure --target-list=arm-softmmu --enable-sdl \
+            --disable-werror --disable-docs --disable-guest-agent \
+            --disable-slirp
+          make -j"$(nproc)"
+          ls -la qemu-system-arm
+          echo "QEMU_BIN=$PWD/qemu-system-arm" >> "$GITHUB_ENV"
+
+      - name: Restore eMMC cache
+        id: restore-emmc
+        uses: actions/cache/restore@v4
+        with:
+          path: emmc.img
+          key: emmc-${{ env.EMMC_SHA }}
+
+      - name: Fetch eMMC
+        # wince-imgs is PRIVATE: the workflow's own GITHUB_TOKEN
+        # cannot read another private repo. GH_PAT is a repository
+        # secret in brain-actions holding a PAT with read access
+        # to samusun343-ai/wince-imgs. Without it the release
+        # lookup 404s (see harness/harness/fetch_emmc.py).
+        if: steps.restore-emmc.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          python3 harness/harness/fetch_emmc.py \
+            --out emmc.img --sha "${{ env.EMMC_SHA }}"
+
+      - name: Save eMMC cache
+        if: steps.restore-emmc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: emmc.img
+          key: emmc-${{ env.EMMC_SHA }}
+
+      - name: Restore resume checkpoint
+        # Primary resume path: the checkpoint branch. `auto` takes
+        # the latest long-checkpoint-<queue-id>.json on that branch.
+        # If the branch/file does not exist yet, this step succeeds
+        # with resume=none (fresh run) and the driver starts from
+        # the queue file.
+        id: resume
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME: ${{ inputs.resume }}
+          QUEUE_FILE: ${{ inputs.queue_file }}
+        run: |
+          set -e
+          mkdir -p long-runner
+          QUEUE_ID="$(python3 -c "import json;print(json.load(open('harness/${QUEUE_FILE}'))['queue_id'])")"
+          echo "queue_id=$QUEUE_ID" >> "$GITHUB_OUTPUT"
+          echo "QUEUE_ID=$QUEUE_ID" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "$CHECKPOINT_BRANCH" \
+            "https://x-access-token:${GH_TOKEN}@github.com/samusun343-ai/brain-actions.git" \
+            checkpoint-repo 2>/dev/null || {
+              echo "no checkpoint branch yet; fresh run"
+              echo "resume_mode=none" >> "$GITHUB_OUTPUT"
+              exit 0
+            }
+          if [ "$RESUME" = "none" ]; then
+            echo "resume_mode=none" >> "$GITHUB_OUTPUT"
+          elif [ -f "checkpoint-repo/long-checkpoint-${QUEUE_ID}.json" ]; then
+            cp "checkpoint-repo/long-checkpoint-${QUEUE_ID}.json" \
+               "long-runner/resume-checkpoint.json"
+            echo "resume_mode=file" >> "$GITHUB_OUTPUT"
+            echo "resumed from checkpoint branch (queue $QUEUE_ID)"
+          else
+            echo "no checkpoint for queue $QUEUE_ID; fresh run"
+            echo "resume_mode=none" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run long driver
+        # The driver owns the loop, the budget, quarantine and
+        # checkpoint pushes. It exits 0 when the queue is exhausted
+        # or the budget is reached (both are normal endings), and
+        # non-zero only on a driver error.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QEMU_BIN: ${{ env.QEMU_BIN }}
+        run: |
+          python3 harness/harness/long_driver.py \
+            --queue "harness/${{ inputs.queue_file }}" \
+            --queue-slice "${{ inputs.queue_slice }}" \
+            --resume "${{ steps.resume.outputs.resume_mode }}" \
+            --resume-file long-runner/resume-checkpoint.json \
+            --checkpoint-dir long-runner \
+            --checkpoint-repo checkpoint-repo \
+            --checkpoint-branch "$CHECKPOINT_BRANCH" \
+            --workdir work \
+            --emmc emmc.img \
+            --nav harness/harness/qemu-nav-v7.json \
+            --budget-min "${{ inputs.budget_min }}" \
+            --timeout-min "${{ inputs.timeout_min }}" \
+            --wedge-min "${{ inputs.wedge_min }}" \
+            --tag "${{ steps.tag.outputs.tag }}"
+
+      - name: Save final checkpoint to cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: long-runner/long-checkpoint-${{ env.QUEUE_ID }}.json
+          # Immutable keys: include run id so each run's final
+          # checkpoint is addressable; resume prefers the branch.
+          key: long-checkpoint-${{ env.QUEUE_ID }}-${{ github.run_id }}
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-results-long-${{ steps.tag.outputs.tag }}-${{ github.run_id }}
+          path: |
+            work/results/
+            work/logs/
+            long-runner/
+          if-no-files-found: warn
+          retention-days: 30
