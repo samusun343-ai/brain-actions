@@ -42,7 +42,9 @@ jobs:
         continue-on-error: true
         run: |
           set -e
-          BORE_URL=$(curl -s https://api.github.com/repos/ekzhang/bore/releases/latest | grep -o 'https://[^\"]*x86_64-unknown-linux-musl\\.tar\\.gz' | head -1)
+          # Pinned download URL: the unauthenticated api.github.com call fails
+          # from the runner (shared-egress rate limit), so never query the API.
+          BORE_URL="https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-unknown-linux-musl.tar.gz"
           echo "bore asset: $BORE_URL"
           curl -sL "$BORE_URL" | tar -xz -C /tmp bore
           chmod +x /tmp/bore
@@ -108,7 +110,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq tmate >/dev/null
           tmate -S /tmp/tmate.sock new-session -d
           SSH_CMD=""
-          for i in $(seq 1 30); do
+          for i in $(seq 1 90); do
             SSH_CMD=$(tmate -S /tmp/tmate.sock display -p '#{tmate_ssh}' 2>/dev/null || true)
             [ -n "$SSH_CMD" ] && break
             sleep 2
